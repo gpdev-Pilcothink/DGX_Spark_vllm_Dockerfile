@@ -170,7 +170,8 @@ The following optimized run recipes are currently available in this repository.
 * Qwen4-35B-A3B(Pilcothink/Qwen4-35B-A3B-int4-AutoRound)
 
 ### vLLM 0.35
-* Qwen4-35B-A3B(Pilcothink/Qwen4-35B-A3B-NVFP4-spark)-[Dual or Solo]
+* Qwen4-35B-A3B-NVFP4(Pilcothink/Qwen4-35B-A3B-NVFP4-spark)-[Dual or Solo]
+* Qwen4-35B-A3B-NVFP4-Quarter-dome(Pilcothink/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome)-[Dual or Solo]
 
 Each recipe may include model-specific Dockerfiles, patches, backend configurations, and serving parameters optimized for DGX Spark.
 
