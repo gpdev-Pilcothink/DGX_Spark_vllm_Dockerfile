@@ -31,7 +31,8 @@ hf download Pilcothink/Qwen4-35B-A3B-int4-AutoRound \
 Replace `<DOCKER_HUB_IMAGE:TAG>` with the published DGX Spark image reference.
 
 ```bash
-VLLM_IMAGE='<DOCKER_HUB_IMAGE:TAG>'
+VLLM_IMAGE='vllm/vllm-openai:qwen4'
+
 docker pull "$VLLM_IMAGE"
 ```
 
