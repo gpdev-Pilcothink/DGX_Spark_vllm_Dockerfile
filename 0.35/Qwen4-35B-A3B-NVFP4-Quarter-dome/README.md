@@ -105,7 +105,7 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --reasoning-parser qwen4 \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
-  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option B. Single DGX Spark with N-gram SSD Offload
@@ -156,7 +156,7 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --reasoning-parser qwen4 \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
-  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option C. Dual DGX Spark with Resident N-gram Embeddings
@@ -232,7 +232,7 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --reasoning-parser qwen4 \
     --tool-call-parser qwen4 \
     --enable-auto-tool-choice \
-    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option D. Dual DGX Spark with N-gram SSD Offload
@@ -295,7 +295,7 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --reasoning-parser qwen4 \
     --tool-call-parser qwen4 \
     --enable-auto-tool-choice \
-    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":3,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 Connect to `http://<SPARK_HOST>:8000/v1` on the single Spark or the dual setup's head. Use `Qwen4-35B-A3B-NVFP4-Quarter-dome` as the API model ID.
