@@ -38,10 +38,10 @@ hf download "Pilcothink/$DRAFT_MODEL" \
 
 ## Pull the Docker Image
 
-Set `VLLM_IMAGE` to the published Quarter-dome image reference. Pull it on both nodes for Options C and D. Keep the image and model variables set in the shell used to launch serving.
+Set `pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2` to the published Quarter-dome image reference. Pull it on both nodes for Options C and D. Keep the image and model variables set in the shell used to launch serving.
 
 ```bash
-VLLM_IMAGE='<DOCKER_HUB_IMAGE:TAG>'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2'
 
 docker pull "$VLLM_IMAGE"
 ```
