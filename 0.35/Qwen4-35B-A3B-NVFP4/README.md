@@ -39,10 +39,10 @@ hf download Pilcothink/Qwen4-35B-A3B-NVFP4-spark \
 
 ## Pull the Docker Image
 
-Set `VLLM_IMAGE` to the published B12X image reference. For Option B, pull the image on both nodes and use the same image digest.
+Set `pilcothink/vllm_spark:0.35-qwen4-b12x` to the published B12X image reference. For Option B, pull the image on both nodes and use the same image digest.
 
 ```bash
-VLLM_IMAGE='<DOCKER_HUB_IMAGE:TAG>'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x'
 
 docker pull "$VLLM_IMAGE"
 ```
