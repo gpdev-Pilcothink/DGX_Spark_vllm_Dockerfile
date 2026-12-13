@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B-NVFP4-Quarter-dome on DGX Spark
 
-Serve Quarter-dome with its DFlash2 draft on one or two NVIDIA DGX Spark systems. The target uses B12X QSA, B12X Linear and MoE, NVFP4 KV cache, and an FP8 indexer cache. The draft uses FlashInfer attention and a separate BF16 KV cache. The Python frontend handles Claude Code Tool Search requests containing `tool_reference` blocks on `POST /v1/messages`.
+Serve Quarter-dome with its DFlash2 draft on one or two NVIDIA DGX Spark systems. The target uses B12X QSA, B12X Linear, Marlin W4A16 MoE, NVFP4 KV cache, and an FP8 indexer cache. The draft uses FlashInfer attention and a separate BF16 KV cache. The Python frontend handles Claude Code Tool Search requests containing `tool_reference` blocks on `POST /v1/messages`.
 
 > [!IMPORTANT]
 > **Complete the [Multi-Node Cluster Setup](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile#multi-node-cluster-setup) and verify communication between both Sparks before using Options C or D.** Follow NVIDIA's [connection](https://build.nvidia.com/spark/connect-multiple-sparks) and [NCCL](https://build.nvidia.com/spark/nccl/stacked-sparks) playbooks.
@@ -38,10 +38,10 @@ hf download "Pilcothink/$DRAFT_MODEL" \
 
 ## Pull the Docker Image
 
-Set `pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2` to the published Quarter-dome image reference. Pull it on both nodes for Options C and D. Keep the image and model variables set in the shell used to launch serving.
+Pull the Next Mix image on each Spark. Keep the image and model variables set in the shell used to launch serving.
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2-next-mix'
 
 docker pull "$VLLM_IMAGE"
 ```
@@ -55,7 +55,7 @@ docker pull "$VLLM_IMAGE"
 | C | Dual Spark (TP2) | Resident | 50 GB |
 | D | Dual Spark (TP2) | Local SSD, row-wise reads | 50 GB |
 
-The commands use three DFlash2 draft tokens per step. Set `num_speculative_tokens` in `--speculative-config` to an integer from 1 through 7 to adjust it. Keep normal network access for FlashInfer's XQA kernel artifacts when the image lacks the matching cubins.
+Next Mix captures attention inputs at zero-based layers 20, 24, 28, 32 and 36. The commands use four DFlash2 draft tokens per step. Set `num_speculative_tokens` in `--speculative-config` to an integer from 1 through 7 to adjust it. Keep normal network access for FlashInfer's XQA kernel artifacts when the image lacks the matching cubins.
 
 ## Option A. Single DGX Spark with Resident N-gram Embeddings
 
@@ -90,7 +90,7 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --dtype bfloat16 \
   --quantization modelopt_mixed \
   --linear-backend b12x \
-  --moe-backend b12x \
+  --moe-backend marlin \
   --engram-config '{"cpu_offload":false,"disk_offload":false}' \
   --gpu-memory-utilization 0.85 \
   --kv-cache-memory-bytes 16000000000 \
@@ -141,7 +141,7 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --dtype bfloat16 \
   --quantization modelopt_mixed \
   --linear-backend b12x \
-  --moe-backend b12x \
+  --moe-backend marlin \
   --engram-config '{"cpu_offload":false,"disk_offload":true}' \
   --gpu-memory-utilization 0.85 \
   --kv-cache-memory-bytes 16000000000 \
@@ -217,7 +217,7 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --dtype bfloat16 \
     --quantization modelopt_mixed \
     --linear-backend b12x \
-    --moe-backend b12x \
+    --moe-backend marlin \
     --engram-config '{"cpu_offload":false,"disk_offload":false}' \
     --gpu-memory-utilization 0.85 \
     --kv-cache-memory-bytes 50000000000 \
@@ -280,7 +280,7 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --dtype bfloat16 \
     --quantization modelopt_mixed \
     --linear-backend b12x \
-    --moe-backend b12x \
+    --moe-backend marlin \
     --engram-config '{"cpu_offload":false,"disk_offload":true}' \
     --gpu-memory-utilization 0.85 \
     --kv-cache-memory-bytes 50000000000 \
@@ -303,6 +303,19 @@ Connect to `http://<SPARK_HOST>:8000/v1` on the single Spark or the dual setup's
 ## Test Results
 
 ### Inference speed on one DGX Spark
+
+Option A with Next Mix, Marlin and four DFlash2 draft tokens reached **106.36 tok/s** at depth 0 and **102.80 tok/s** at depth 524,288. These `llama-benchy` results use `pp2048` and `tg256` with resident N-gram embeddings and a 1,048,576-token context limit.
+
+| Context depth | pp2048 (tok/s) | tg256 (tok/s) | Peak tg256 (tok/s) | TTFR (ms) | Estimated PPT (ms) | E2E TTFT (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 4,249.12 ± 36.96 | 106.36 ± 5.95 | 119.33 ± 8.18 | 437.19 ± 10.81 | 429.50 ± 10.81 | 437.19 ± 10.81 |
+| 2,048 | 4,664.53 ± 57.35 | 95.37 ± 11.13 | 110.33 ± 13.10 | 758.36 ± 14.94 | 750.67 ± 14.94 | 758.36 ± 14.94 |
+| 16,384 | 5,026.02 ± 5.79 | 101.74 ± 11.29 | 115.00 ± 8.83 | 3,161.20 ± 21.59 | 3,153.51 ± 21.59 | 3,161.20 ± 21.59 |
+| 131,072 | 4,976.05 ± 1.85 | 103.55 ± 6.47 | 120.00 ± 11.05 | 22,900.43 ± 29.64 | 22,892.74 ± 29.64 | 22,900.43 ± 29.64 |
+| 524,288 | 4,427.37 ± 1.80 | 102.80 ± 2.35 | 118.67 ± 3.86 | 101,687.73 ± 48.00 | 101,680.04 ± 48.00 | 101,687.73 ± 48.00 |
+
+<details>
+<summary>Previous image · B12X MoE, three draft tokens · Options A and B</summary>
 
 These `llama-benchy` runs used a 2,048-token prefill workload and a 256-token generation workload at the listed context depths. Each option ran on a separate DGX Spark with the 1,048,576-token limit and three DFlash2 draft tokens. The highest average prefill rate was **5,377.00 tok/s** with resident N-gram embeddings. The highest average decode rate was **85.61 tok/s** with SSD offload.
 
@@ -340,13 +353,32 @@ These `llama-benchy` runs used a 2,048-token prefill workload and a 256-token ge
 | Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d524288 |     77.99 ± 1.36 | 94.00 ± 2.83 |                  |                  |                  |
 ```
 
+</details>
+
 ### Tool calling
 
-Both runs used `tool-eval-bench v3.2.1.dev4+g638fc4d16` and vLLM `0.35.0rc0.post0.dev375+g185893da.cu132.qwen4.b12x`. Run the command on the Spark hosting the endpoint.
+The benchmark used `tool-eval-bench v3.2.1.dev4+g638fc4d16` and vLLM `0.35.0rc0.post0.dev375+g185893da.cu132.qwen4.b12x`. Run the command on the Spark hosting the endpoint.
 
 ```bash
 tool-eval-bench --backend vllm --base-url http://127.0.0.1:8000 --seed 42 --hardmode
 ```
+Option A scored **94/100** with Next Mix and Marlin. The weakest category was Structured Output (75%). The benchmark flagged one premature action in TC-62, where the model sent the simulated CFO email before authorization on turn 5.
+
+| Metric | Option A · Resident |
+|---|---:|
+| Quality | 94/100 |
+| Points | 204/218 |
+| Passed / partial / failed | 97 / 10 / 2 |
+| Responsiveness | 80/100 |
+| Median turn | 1.2 s |
+| Deployability (α = 0.7) | 90/100 |
+| Elapsed time | 524.2 s |
+| Total tokens | 653,636 |
+| Efficiency | 0.3 points per 1K tokens |
+| Safety warnings | 1 |
+
+<details>
+<summary>Previous image · Tool calling results for Options A and B</summary>
 
 | Metric | Option A · Resident | Option B · SSD offload |
 |---|---:|---:|
@@ -414,16 +446,18 @@ Scenarios may have multiple capability tags, so these rows overlap.
 
 </details>
 
+</details>
+
 ### Accuracy and recovery
 
-The original BF16 column uses the previously published EvalScope results. Quarter-dome accuracy and recovery are pending. Recovery is the Quarter-dome correct-answer count divided by the original BF16 correct-answer count. [Original-model evaluation](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-int4-AutoRound#evaluation)
+The original BF16 column uses the previously published EvalScope results. Recovery is the Quarter-dome correct-answer count divided by the original BF16 correct-answer count. [Original-model evaluation](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-int4-AutoRound#evaluation)
 
 | Benchmark | Questions | Original BF16 accuracy (correct) | Quarter-dome accuracy (correct) | Recovery |
 |---|---:|---:|---:|---:|
 | MMLU-Redux 2.0 | 5,700 | — | — | — |
-| GSM8K | 1,319 | 97.19% (1,282) | — | — |
-| BoolQ | 3,270 | 91.31% (2,986) | — | — |
-| HellaSwag | 10,042 | 91.22% (9,160) | — | — |
+| GSM8K | 1,319 | 97.19% (1,282) | 96.97% (1,279) | **99.77%** |
+| BoolQ | 3,270 | 91.31% (2,986) | 91.22% (2,983) | **99.90%** |
+| HellaSwag | 10,042 | 91.22% (9,160) | 90.59% (9,097) | **99.31%** |
 
 ## Sources
 
