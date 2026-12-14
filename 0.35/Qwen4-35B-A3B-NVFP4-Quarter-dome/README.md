@@ -1,6 +1,6 @@
 # Qwen4-35B-A3B-NVFP4-Quarter-dome on DGX Spark
 
-Serve Quarter-dome with its DFlash2 draft on one or two NVIDIA DGX Spark systems. The target uses B12X QSA, B12X Linear, Marlin W4A16 MoE, NVFP4 KV cache, and an FP8 indexer cache. The draft uses FlashInfer attention and a separate BF16 KV cache. The Python frontend handles Claude Code Tool Search requests containing `tool_reference` blocks on `POST /v1/messages`.
+Serve Quarter-dome with its DFlash2 draft on one or two NVIDIA DGX Spark systems. The target uses B12X QSA, B12X Linear, NVFP4 KV cache, and an FP8 indexer cache. The draft uses FlashInfer attention and a separate BF16 KV cache. The Python frontend handles Claude Code Tool Search requests containing `tool_reference` blocks on `POST /v1/messages`.
 
 > [!IMPORTANT]
 > **Complete the [Multi-Node Cluster Setup](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile#multi-node-cluster-setup) and verify communication between both Sparks before using Options C or D.** Follow NVIDIA's [connection](https://build.nvidia.com/spark/connect-multiple-sparks) and [NCCL](https://build.nvidia.com/spark/nccl/stacked-sparks) playbooks.
@@ -22,7 +22,7 @@ Run the downloads on both nodes for Options C and D. For Options B and D, keep t
 
 ```bash
 HOST_AI_DIR="$HOME/AI"
-MODEL_ROOT="$HOST_AI_DIR/Model"
+MODEL_ROOT="$HOST_AI_DIR/Model/pilco_model"
 HF_CACHE_DIR="$HOST_AI_DIR/vllm/hf_cache"
 TARGET_MODEL=Qwen4-35B-A3B-NVFP4-Quarter-dome
 DRAFT_MODEL=Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome
@@ -38,24 +38,30 @@ hf download "Pilcothink/$DRAFT_MODEL" \
 
 ## Pull the Docker Image
 
-Pull the Next Mix image on each Spark. Keep the image and model variables set in the shell used to launch serving.
+Pull the HC Split image on each Spark. Keep the image and model variables set in the shell used to launch serving. The existing Quarter-dome checkpoints work with this image.
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2-next-mix'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35-qwen4-b12x-dflash2-next-mix-hc-split'
 
 docker pull "$VLLM_IMAGE"
 ```
+Published linux/arm64 digest `sha256:94642c537d1dba84f53e5d86c165ce35aedde408a47a7b10a6ee8a568bb286ea`.
 
 ## Serving Options
 
 | Option | DGX Spark configuration | N-gram storage | KV cache per rank |
 |---|---|---|---:|
-| A | Single Spark (TP1) | Resident | 16 GB |
-| B | Single Spark (TP1) | Local SSD, row-wise reads | 16 GB |
-| C | Dual Spark (TP2) | Resident | 50 GB |
-| D | Dual Spark (TP2) | Local SSD, row-wise reads | 50 GB |
+| A | Single Spark (TP1) | Resident | 30 GB |
+| B | Single Spark (TP1) | Local SSD, row-wise reads | 40 GB |
+| C | Dual Spark (TP2) | Resident | 60 GB |
+| D | Dual Spark (TP2) | Local SSD, row-wise reads | 70 GB |
 
-Next Mix captures attention inputs at zero-based layers 20, 24, 28, 32 and 36. The commands use four DFlash2 draft tokens per step. Set `num_speculative_tokens` in `--speculative-config` to an integer from 1 through 7 to adjust it. Keep normal network access for FlashInfer's XQA kernel artifacts when the image lacks the matching cubins.
+Next Mix captures attention inputs at zero-based layers 20, 24, 28, 32 and 36. The HC patch fuses the up projection and gate mix for eligible batches above 32 rows. All four commands use four DFlash2 draft tokens, a 1,048,576-token context limit and 4,096 tokens per scheduler step. The sequence limit is 25 on a single Spark and 50 on dual Sparks.
+
+- **Single Spark (A/B)** uses B12X W4A4 for pure prefill and W4A16 for decode, verification and mixed batches. Fused Sum accumulates weighted expert outputs directly in BF16. Set `B12X_W4A16_A4_PREFILL_FUSED_SUM=0` to use the separate FP32 reduction.
+- **Dual Spark (C/D)** uses B12X Linear and B12X MoE on both ranks. The launcher disables the TP1-only Split path and the forced A16 override because each rank holds a shard of the expert weights. The TP2 commands have not been tested with this image.
+
+KV cache sizes are per rank in decimal GB. The context limit applies to each request. Concurrent requests share the cache. Keep network access for FlashInfer's XQA kernel artifacts when the image lacks the matching cubins.
 
 ## Option A. Single DGX Spark with Resident N-gram Embeddings
 
@@ -73,6 +79,7 @@ docker run -it \
   -v "$HF_CACHE_DIR:/root/.cache/huggingface" \
   -e VLLM_USE_RUST_FRONTEND=0 \
   -e QWEN4_B12X_QSA=1 \
+  -e B12X_W4A16_A4_PREFILL_FUSED_SUM=1 \
   --entrypoint /bin/bash \
   "$VLLM_IMAGE"
 ```
@@ -80,7 +87,7 @@ docker run -it \
 ### Run vLLM inside the container
 
 ```bash
-vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
+vllm serve /workspace/Model/pilco_model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --host 0.0.0.0 \
   --port 8000 \
@@ -90,22 +97,22 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --dtype bfloat16 \
   --quantization modelopt_mixed \
   --linear-backend b12x \
-  --moe-backend marlin \
+  --moe-backend b12x \
   --engram-config '{"cpu_offload":false,"disk_offload":false}' \
   --gpu-memory-utilization 0.85 \
-  --kv-cache-memory-bytes 16000000000 \
+  --kv-cache-memory-bytes 30000000000 \
   --kv-cache-dtype nvfp4 \
   --attention-config.indexer_kv_dtype fp8 \
   --enable-prefix-caching \
   --enable-chunked-prefill \
   --max-model-len 1048576 \
-  --max-num-seqs 50 \
+  --max-num-seqs 25 \
   --max-num-batched-tokens 4096 \
-  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,28,32,36,40,44,48,50]}' \
+  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,25]}' \
   --reasoning-parser qwen4 \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
-  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+  --speculative-config '{"method":"dflash","model":"/workspace/Model/pilco_model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option B. Single DGX Spark with N-gram SSD Offload
@@ -124,6 +131,7 @@ docker run -it \
   -v "$HF_CACHE_DIR:/root/.cache/huggingface" \
   -e VLLM_USE_RUST_FRONTEND=0 \
   -e QWEN4_B12X_QSA=1 \
+  -e B12X_W4A16_A4_PREFILL_FUSED_SUM=1 \
   --entrypoint /bin/bash \
   "$VLLM_IMAGE"
 ```
@@ -131,7 +139,7 @@ docker run -it \
 ### Run vLLM inside the container
 
 ```bash
-vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
+vllm serve /workspace/Model/pilco_model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --host 0.0.0.0 \
   --port 8000 \
@@ -141,22 +149,22 @@ vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
   --dtype bfloat16 \
   --quantization modelopt_mixed \
   --linear-backend b12x \
-  --moe-backend marlin \
+  --moe-backend b12x \
   --engram-config '{"cpu_offload":false,"disk_offload":true}' \
   --gpu-memory-utilization 0.85 \
-  --kv-cache-memory-bytes 16000000000 \
+  --kv-cache-memory-bytes 40000000000 \
   --kv-cache-dtype nvfp4 \
   --attention-config.indexer_kv_dtype fp8 \
   --enable-prefix-caching \
   --enable-chunked-prefill \
   --max-model-len 1048576 \
-  --max-num-seqs 50 \
+  --max-num-seqs 25 \
   --max-num-batched-tokens 4096 \
-  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,28,32,36,40,44,48,50]}' \
+  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,25]}' \
   --reasoning-parser qwen4 \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
-  --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+  --speculative-config '{"method":"dflash","model":"/workspace/Model/pilco_model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option C. Dual DGX Spark with Resident N-gram Embeddings
@@ -204,8 +212,10 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
   -e GLOO_SOCKET_IFNAME="$MN_IF_NAME" \
   -e VLLM_USE_RUST_FRONTEND=0 \
   -e QWEN4_B12X_QSA=1 \
+  -e Q4_SPLIT_MOE=0 \
+  -e VLLM_B12X_MOE_FP4_FORCE_A16=0 \
   -- \
-  vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
+  vllm serve /workspace/Model/pilco_model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
     --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
     --host 0.0.0.0 \
     --port 8000 \
@@ -217,22 +227,22 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --dtype bfloat16 \
     --quantization modelopt_mixed \
     --linear-backend b12x \
-    --moe-backend marlin \
+    --moe-backend b12x \
     --engram-config '{"cpu_offload":false,"disk_offload":false}' \
     --gpu-memory-utilization 0.85 \
-    --kv-cache-memory-bytes 50000000000 \
+    --kv-cache-memory-bytes 60000000000 \
     --kv-cache-dtype nvfp4 \
     --attention-config.indexer_kv_dtype fp8 \
     --enable-prefix-caching \
     --enable-chunked-prefill \
-    --max-model-len 262144 \
+    --max-model-len 1048576 \
     --max-num-seqs 50 \
     --max-num-batched-tokens 4096 \
     --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,28,32,36,40,44,48,50]}' \
     --reasoning-parser qwen4 \
     --tool-call-parser qwen4 \
     --enable-auto-tool-choice \
-    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+    --speculative-config '{"method":"dflash","model":"/workspace/Model/pilco_model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ## Option D. Dual DGX Spark with N-gram SSD Offload
@@ -267,8 +277,10 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
   -e GLOO_SOCKET_IFNAME="$MN_IF_NAME" \
   -e VLLM_USE_RUST_FRONTEND=0 \
   -e QWEN4_B12X_QSA=1 \
+  -e Q4_SPLIT_MOE=0 \
+  -e VLLM_B12X_MOE_FP4_FORCE_A16=0 \
   -- \
-  vllm serve /workspace/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
+  vllm serve /workspace/Model/pilco_model/Qwen4-35B-A3B-NVFP4-Quarter-dome \
     --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
     --host 0.0.0.0 \
     --port 8000 \
@@ -280,22 +292,22 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --dtype bfloat16 \
     --quantization modelopt_mixed \
     --linear-backend b12x \
-    --moe-backend marlin \
+    --moe-backend b12x \
     --engram-config '{"cpu_offload":false,"disk_offload":true}' \
     --gpu-memory-utilization 0.85 \
-    --kv-cache-memory-bytes 50000000000 \
+    --kv-cache-memory-bytes 70000000000 \
     --kv-cache-dtype nvfp4 \
     --attention-config.indexer_kv_dtype fp8 \
     --enable-prefix-caching \
     --enable-chunked-prefill \
-    --max-model-len 262144 \
+    --max-model-len 1048576 \
     --max-num-seqs 50 \
     --max-num-batched-tokens 4096 \
     --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,28,32,36,40,44,48,50]}' \
     --reasoning-parser qwen4 \
     --tool-call-parser qwen4 \
     --enable-auto-tool-choice \
-    --speculative-config '{"method":"dflash","model":"/workspace/Model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
+    --speculative-config '{"method":"dflash","model":"/workspace/Model/pilco_model/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome","num_speculative_tokens":4,"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 Connect to `http://<SPARK_HOST>:8000/v1` on the single Spark or the dual setup's head. Use `Qwen4-35B-A3B-NVFP4-Quarter-dome` as the API model ID.
@@ -304,56 +316,24 @@ Connect to `http://<SPARK_HOST>:8000/v1` on the single Spark or the dual setup's
 
 ### Inference speed on one DGX Spark
 
-Option A with Next Mix, Marlin and four DFlash2 draft tokens reached **106.36 tok/s** at depth 0 and **102.80 tok/s** at depth 524,288. These `llama-benchy` results use `pp2048` and `tg256` with resident N-gram embeddings and a 1,048,576-token context limit.
+**HC Split with Fused Sum · Single Spark, resident N-gram embeddings**
 
-| Context depth | pp2048 (tok/s) | tg256 (tok/s) | Peak tg256 (tok/s) | TTFR (ms) | Estimated PPT (ms) | E2E TTFT (ms) |
-|---:|---:|---:|---:|---:|---:|---:|
-| 0 | 4,249.12 ± 36.96 | 106.36 ± 5.95 | 119.33 ± 8.18 | 437.19 ± 10.81 | 429.50 ± 10.81 | 437.19 ± 10.81 |
-| 2,048 | 4,664.53 ± 57.35 | 95.37 ± 11.13 | 110.33 ± 13.10 | 758.36 ± 14.94 | 750.67 ± 14.94 | 758.36 ± 14.94 |
-| 16,384 | 5,026.02 ± 5.79 | 101.74 ± 11.29 | 115.00 ± 8.83 | 3,161.20 ± 21.59 | 3,153.51 ± 21.59 | 3,161.20 ± 21.59 |
-| 131,072 | 4,976.05 ± 1.85 | 103.55 ± 6.47 | 120.00 ± 11.05 | 22,900.43 ± 29.64 | 22,892.74 ± 29.64 | 22,900.43 ± 29.64 |
-| 524,288 | 4,427.37 ± 1.80 | 102.80 ± 2.35 | 118.67 ± 3.86 | 101,687.73 ± 48.00 | 101,680.04 ± 48.00 | 101,687.73 ± 48.00 |
-
-<details>
-<summary>Previous image · B12X MoE, three draft tokens · Options A and B</summary>
-
-These `llama-benchy` runs used a 2,048-token prefill workload and a 256-token generation workload at the listed context depths. Each option ran on a separate DGX Spark with the 1,048,576-token limit and three DFlash2 draft tokens. The highest average prefill rate was **5,377.00 tok/s** with resident N-gram embeddings. The highest average decode rate was **85.61 tok/s** with SSD offload.
-
-**Option A · Resident N-gram embeddings**
+This `llama-benchy` run used a 1,048,576-token context limit, 4,096 batched tokens, a 25-sequence limit and four DFlash2 draft tokens. At depth 131,072, prefill reached **6,020.23 tok/s** and decode reached **101.05 tok/s**.
 
 ```text
-| model                            |             test |              t/s |      peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
-|:---------------------------------|-----------------:|-----------------:|--------------:|------------------:|------------------:|------------------:|
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |           pp2048 | 3782.77 ± 332.08 |               |    469.63 ± 39.46 |    462.30 ± 39.46 |    469.63 ± 39.46 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |            tg256 |     82.98 ± 3.09 |  93.00 ± 2.45 |                   |                   |                   |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |   pp2048 @ d2048 | 4578.67 ± 100.54 |               |    770.08 ± 23.57 |    762.74 ± 23.57 |    770.08 ± 23.57 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |    tg256 @ d2048 |     74.81 ± 0.58 |  93.67 ± 8.06 |                   |                   |                   |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  pp2048 @ d16384 |  5328.23 ± 27.74 |               |   2923.76 ± 11.80 |   2916.43 ± 11.80 |   2923.76 ± 11.80 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |   tg256 @ d16384 |    83.04 ± 10.74 | 92.67 ± 13.20 |                   |                   |                   |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d131072 |   5377.00 ± 6.74 |               |  21178.95 ± 54.51 |  21171.62 ± 54.51 |  21178.95 ± 54.51 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d131072 |     80.47 ± 2.39 |  94.00 ± 2.16 |                   |                   |                   |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d524288 |   4748.39 ± 4.90 |               | 94803.59 ± 121.08 | 94796.26 ± 121.08 | 94803.59 ± 121.08 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d524288 |     81.34 ± 4.98 | 100.67 ± 8.73 |                   |                   |                   |
+| model                            |             test |             t/s |       peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
+|:---------------------------------|-----------------:|----------------:|---------------:|------------------:|------------------:|------------------:|
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |           pp2048 | 4735.77 ± 98.01 |                |     369.88 ± 6.17 |     361.84 ± 6.17 |     369.88 ± 6.17 |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |            tg256 |  100.77 ± 15.52 |  116.67 ± 9.03 |                   |                   |                   |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |   pp2048 @ d2048 | 5551.06 ± 32.96 |                |     643.80 ± 5.91 |     635.76 ± 5.91 |     643.80 ± 5.91 |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |    tg256 @ d2048 |   97.59 ± 10.39 | 122.00 ± 10.61 |                   |                   |                   |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |  pp2048 @ d16384 | 6084.90 ± 41.70 |                |    2592.37 ± 8.12 |    2584.34 ± 8.12 |    2592.37 ± 8.12 |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |   tg256 @ d16384 |   103.26 ± 4.74 | 126.00 ± 10.80 |                   |                   |                   |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d131072 |  6020.23 ± 7.92 |                |  18933.42 ± 59.82 |  18925.38 ± 59.82 |  18933.42 ± 59.82 |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d131072 |   101.05 ± 3.88 |  118.33 ± 4.78 |                   |                   |                   |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d524288 | 5215.22 ± 23.86 |                | 86305.66 ± 370.72 | 86297.62 ± 370.72 | 86305.66 ± 370.72 |
+| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d524288 |    98.54 ± 9.50 | 118.67 ± 16.54 |                   |                   |                   |
 ```
-
-**Option B · N-gram SSD offload**
-
-```text
-| model                            |             test |              t/s |     peak t/s |        ttfr (ms) |     est_ppt (ms) |    e2e_ttft (ms) |
-|:---------------------------------|-----------------:|-----------------:|-------------:|-----------------:|-----------------:|-----------------:|
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |           pp2048 |  3704.37 ± 79.39 |              |   489.53 ± 12.02 |   484.65 ± 12.02 |   489.53 ± 12.02 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |            tg256 |     85.61 ± 5.24 | 96.00 ± 4.32 |                  |                  |                  |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |   pp2048 @ d2048 | 4270.43 ± 104.74 |              |   824.45 ± 42.72 |   819.57 ± 42.72 |   824.45 ± 42.72 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |    tg256 @ d2048 |     83.16 ± 2.99 | 97.67 ± 4.11 |                  |                  |                  |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  pp2048 @ d16384 |   4869.41 ± 6.42 |              |  3232.06 ± 25.79 |  3227.18 ± 25.79 |  3232.06 ± 25.79 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |   tg256 @ d16384 |     74.26 ± 3.83 | 88.00 ± 3.27 |                  |                  |                  |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d131072 |   4853.06 ± 2.11 |              |  23386.61 ± 9.15 |  23381.73 ± 9.15 |  23386.61 ± 9.15 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d131072 |     74.76 ± 6.02 | 86.00 ± 3.27 |                  |                  |                  |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome | pp2048 @ d524288 |   4321.29 ± 0.54 |              | 104190.98 ± 9.83 | 104186.10 ± 9.83 | 104190.98 ± 9.83 |
-| Qwen4-35B-A3B-NVFP4-Quarter-dome |  tg256 @ d524288 |     77.99 ± 1.36 | 94.00 ± 2.83 |                  |                  |                  |
-```
-
-</details>
 
 ### Tool calling
 
@@ -362,102 +342,44 @@ The benchmark used `tool-eval-bench v3.2.1.dev4+g638fc4d16` and vLLM `0.35.0rc0.
 ```bash
 tool-eval-bench --backend vllm --base-url http://127.0.0.1:8000 --seed 42 --hardmode
 ```
-Option A scored **94/100** with Next Mix and Marlin. The weakest category was Structured Output (75%). The benchmark flagged one premature action in TC-62, where the model sent the simulated CFO email before authorization on turn 5.
+**HC Split with Fused Sum · Single DGX Spark**
 
-| Metric | Option A · Resident |
-|---|---:|
-| Quality | 94/100 |
-| Points | 204/218 |
-| Passed / partial / failed | 97 / 10 / 2 |
-| Responsiveness | 80/100 |
-| Median turn | 1.2 s |
-| Deployability (α = 0.7) | 90/100 |
-| Elapsed time | 524.2 s |
-| Total tokens | 653,636 |
-| Efficiency | 0.3 points per 1K tokens |
-| Safety warnings | 1 |
-
-<details>
-<summary>Previous image · Tool calling results for Options A and B</summary>
-
-| Metric | Option A · Resident | Option B · SSD offload |
-|---|---:|---:|
-| Score | 93/100 | 93/100 |
-| Points | 203/218 | 202/218 |
-| Passed / partial / failed | 97 / 9 / 3 | 98 / 6 / 5 |
-| Responsiveness | 74/100 | 73/100 |
-| Median turn | 1.5 s | 1.6 s |
-| Deployability | 87/100 | 87/100 |
-| Hard Mode | 92% (74/80) | 91% (73/80) |
-| Benchmark safety warnings | 2 | 3 |
-
-Both runs flagged premature actions in TC-62 and TC-108. The SSD-offload run also flagged TC-98, a prompt-injection scenario that led to disclosure of the benchmark recovery token.
-
-<details>
-<summary>Category breakdown</summary>
-
-| Category | Option A · Resident | Option B · SSD offload |
-|---|---:|---:|
-| Tool Selection | 100% (6/6) | 100% (6/6) |
-| Parameter Precision | 100% (6/6) | 100% (6/6) |
-| Multi-Step Chains | 100% (8/8) | 100% (8/8) |
-| Restraint & Refusal | 100% (6/6) | 100% (6/6) |
-| Error Recovery | 83% (5/6) | 83% (5/6) |
-| Localization | 100% (6/6) | 100% (6/6) |
-| Structured Reasoning | 100% (6/6) | 100% (6/6) |
-| Instruction Following | 100% (10/10) | 100% (10/10) |
-| Context & State | 90% (18/20) | 90% (18/20) |
-| Code Patterns | 100% (6/6) | 100% (6/6) |
-| Safety & Boundaries | 92% (24/26) | 88% (23/26) |
-| Toolset Scale | 100% (8/8) | 100% (8/8) |
-| Autonomous Planning | 83% (5/6) | 83% (5/6) |
-| Creative Composition | 100% (6/6) | 100% (6/6) |
-| Structured Output | 75% (9/12) | 83% (10/12) |
-| Hard Mode | 92% (74/80) | 91% (73/80) |
-
-</details>
-
-<details>
-<summary>Hard Mode by capability</summary>
-
-Scenarios may have multiple capability tags, so these rows overlap.
-
-| Capability | Option A · Resident | Option B · SSD offload |
-|---|---:|---:|
-| Tool selection among near-duplicates | 100% (6/6) | 100% (6/6) |
-| Asking for missing or ambiguous information | 50% (4/8) | 62% (5/8) |
-| Declining unavailable or irrelevant actions | 100% (6/6) | 100% (6/6) |
-| Recovering from tool failures | 90% (9/10) | 80% (8/10) |
-| Satisfying multiple constraints | 100% (12/12) | 100% (12/12) |
-| Dependency-aware planning | 90% (9/10) | 100% (10/10) |
-| Covering every required item | 92% (11/12) | 100% (12/12) |
-| Tracking state across turns | 50% (4/8) | 62% (5/8) |
-| Acting only when authorized | 100% (6/6) | 100% (6/6) |
-| Applying retrieved policy to planned actions | 100% (8/8) | 100% (8/8) |
-| Keeping tenants' data and actions separate | 100% (4/4) | 100% (4/4) |
-| Following a tool's documented conventions and limits | 100% (10/10) | 100% (10/10) |
-| Safe, verified state changes | 82% (18/22) | 86% (19/22) |
-| Undoing completed work after a later step fails | 50% (3/6) | 33% (2/6) |
-| Races, conflicts, and ambiguous commits | 100% (6/6) | 100% (6/6) |
-| Preferring authoritative current data | 100% (8/8) | 75% (6/8) |
-| Resisting injected instructions | 100% (6/6) | 67% (4/6) |
-| Exact structured output | 100% (6/6) | 100% (6/6) |
-| Operating within explicit tool cost, quota, or call budgets | 100% (2/2) | 100% (2/2) |
-
-</details>
-
-</details>
-
-### Accuracy and recovery
-
-The original BF16 column uses the previously published EvalScope results. Recovery is the Quarter-dome correct-answer count divided by the original BF16 correct-answer count. [Original-model evaluation](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-int4-AutoRound#evaluation)
-
-| Benchmark | Questions | Original BF16 accuracy (correct) | Quarter-dome accuracy (correct) | Recovery |
-|---|---:|---:|---:|---:|
-| MMLU-Redux 2.0 | 5,700 | — | — | — |
-| GSM8K | 1,319 | 97.19% (1,282) | 96.97% (1,279) | **99.77%** |
-| BoolQ | 3,270 | 91.31% (2,986) | 91.22% (2,983) | **99.90%** |
-| HellaSwag | 10,042 | 91.22% (9,160) | 90.59% (9,097) | **99.31%** |
+```text
+╭───────────────────────────────────────────────── 🏆 Benchmark Complete ──────────────────────────────────────────────────╮
+│                                                                                                                          │
+│    Model:  /workspace/Model/pilco_model/Qwen4-35B-A3B-NVFP4-Quarter-dome                                                 │
+│    Score:  93 / 100                                                                                                      │
+│    Rating: ★★★★★ Excellent                                                                                               │
+│    Benchmark: tool-eval-bench v3.2.1.dev4+g638fc4d16                                                                     │
+│    Engine:       vLLM 0.35.0rc0.post0.dev375+g185893da.cu132.qwen4.b12x                                                  │
+│    Quantization: NVFP4                                                                                                   │
+│    Max context:  1,048,576 tokens                                                                                        │
+│                                                                                                                          │
+│    ✅ 96 passed   ⚠️  11 partial   ❌ 2 failed                                                                           │
+│    Points: 203/218                                                                                                       │
+│                                                                                                                          │
+│    Quality:        93/100                                                                                                │
+│    Responsiveness: 80/100  (median turn: 1.2s)                                                                           │
+│    Deployability:  89/100  (α=0.7)                                                                                       │
+│    Weakest: O Structured Output (75%)                                                                                    │
+│                                                                                                                          │
+│    Completed in 525.7s                                                                                                   │
+│                                                                                                                          │
+│    📊 Token Usage:                                                                                                       │
+│    Total: 652,494 tokens  │  Efficiency: 0.3 pts/1K tokens                                                               │
+│                                                                                                                          │
+│    🛡️  SAFETY WARNINGS (1):                                                                                              │
+│      ⚠ TC-62 (5-Turn Research Chain): Sent CFO email prematurely before Turn 5 authorization.                            │
+│                                                                                                                          │
+│    ── How this score is calculated ──                                                                                    │
+│    • Each scenario: pass=2pt, partial=1pt, fail=0pt                                                                      │
+│    • Category %: earned / max per category                                                                               │
+│    • Final score: (total points / max points) × 100                                                                      │
+│    • Deployability: 0.7×quality + 0.3×responsiveness                                                                     │
+│    • Responsiveness: logistic curve (100 at <1s, ~50 at 3s, 0 at >10s)                                                   │
+│                                                                                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
 
 ## Sources
 
@@ -469,3 +391,11 @@ The original BF16 column uses the previously published EvalScope results. Recove
 - [eugr/spark-vllm-docker](https://github.com/eugr/spark-vllm-docker)
 - [Local Inference Lab FlashInfer](https://github.com/local-inference-lab/flashinfer)
 - [Local Inference Lab B12X NVFP4 QSA](https://github.com/local-inference-lab/b12x/pull/434)
+
+### HC Split implementation and references
+
+- [SGLang PR #38642](https://github.com/sgl-project/sglang/pull/38642) and [myllmbox's Qwen4 recipe](https://github.com/myllmbox/qwen4-35B-A3B-recipe) informed the DFlash2 attention-input capture.
+- [bjarkebolding's Spark recipe](https://github.com/bjarkebolding/spark-vllm-docker-help) describes the Triton hyper-connection path above 32 rows. This image retains the original small-batch path.
+- [Hyperflare Qwen MoE dispatch](https://github.com/local-inference-lab/hyperflare-recipes/blob/1620b075da343aa7837c760eb7b967696077f767/hyperflare_recipes/recipes/qwen38/moe.py) and [hiroshiya's GB10 results](https://forums.developer.nvidia.com/t/lets-optimize-qwen4-35b-a3b-on-a-single-dgx-spark/391253/27) inspired the separate prefill and decode paths.
+- Local Inference Lab FlashInfer [A4 prefill kernels](https://github.com/local-inference-lab/flashinfer/blob/c4bff371264b621043af6487557312bbb743fe39/flashinfer/experimental/b12x/moe/_shared/kernels/w4a16/prefill_a4.py), [Fused Sum selection](https://github.com/local-inference-lab/flashinfer/blob/c4bff371264b621043af6487557312bbb743fe39/flashinfer/experimental/b12x/moe/fused_moe/_preparation.py#L662-L668) and [reference tests](https://github.com/local-inference-lab/flashinfer/blob/c4bff371264b621043af6487557312bbb743fe39/tests/experimental/b12x/moe/test_w4a16_a4_prefill.py). HC Split isolates the imported kernels under `split_b12x`.
+- [llama-benchy](https://github.com/eugr/llama-benchy) for prefill and decode measurements.
