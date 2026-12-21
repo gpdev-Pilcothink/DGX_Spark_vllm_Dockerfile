@@ -3,7 +3,7 @@
 Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) on **one DGX Spark (TP1)** or **two DGX Sparks (TP2)** with DSpark K4 and Copy Drafter.
 
 > [!IMPORTANT]
-> **Before serving, run [simple-memory-settings.sh](../../simple-memory-settings.sh) on each DGX Spark and set 150 / 20.** Select **2** (custom settings), enter **150** for Swappiness, then **20** for Compaction proactiveness. Use these values for this model.
+> **Before serving, run [simple-memory-settings.sh](../../simple-memory-settings.sh) on each DGX Spark and set 150 / 5.** Select **2** (custom settings), enter **150** for Swappiness, then **5** for Compaction proactiveness. Use these values for this model.
 
 | Setting | Both configurations |
 | --- | --- |
@@ -39,7 +39,7 @@ curl -fL \
 bash simple-memory-settings.sh
 ```
 
-Select **2**, enter **150** and **20** in that order, then exit with **0**. Verify the settings on each host.
+Select **2**, enter **150** and **5** in that order, then exit with **0**. Verify the settings on each host.
 
 ```bash
 sysctl vm.swappiness vm.compaction_proactiveness
@@ -47,7 +47,7 @@ sysctl vm.swappiness vm.compaction_proactiveness
 
 ```text
 vm.swappiness = 150
-vm.compaction_proactiveness = 20
+vm.compaction_proactiveness = 5
 ```
 
 ## Models
