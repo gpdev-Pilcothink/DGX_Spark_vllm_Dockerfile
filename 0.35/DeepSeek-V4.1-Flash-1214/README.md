@@ -1,31 +1,30 @@
 # DeepSeek-V4.1-Flash-1214 FP8/FP4 — vLLM 0.35.0
 
-Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) on **2× DGX Spark** with TP2, DSpark K4 and Copy Drafter.
+Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) on **one DGX Spark (TP1)** or **two DGX Sparks (TP2)** with DSpark K4 and Copy Drafter.
 
 > [!IMPORTANT]
-> **Before serving, run [simple-memory-settings.sh](../../simple-memory-settings.sh) on both DGX Spark hosts and set 150 / 20.** Select **2** (custom settings), enter **150** for Swappiness, then **20** for Compaction proactiveness. Use these values for this model.
+> **Before serving, run [simple-memory-settings.sh](../../simple-memory-settings.sh) on each DGX Spark and set 150 / 20.** Select **2** (custom settings), enter **150** for Swappiness, then **20** for Compaction proactiveness. Use these values for this model.
 
-> [!IMPORTANT]
-> **Complete the [Multi-Node Cluster Setup](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile#multi-node-cluster-setup) and verify communication between both Sparks before running TP2.** Follow NVIDIA's [Connect Multiple DGX Sparks](https://build.nvidia.com/spark/connect-multiple-sparks) and [Set Up NCCL](https://build.nvidia.com/spark/nccl/stacked-sparks) instructions.
-
-> [!WARNING]
-> **The head DGX Spark needs `run_cluster_dual.sh`.** Download the [cluster launcher](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile/blob/b13f064cb3e6e04c2969e981f07717b220005db3/run_cluster_dual.sh) separately. Pulling the image does not install it. Start the cluster from the directory containing the script.
-
-| Setting | Reference configuration |
+| Setting | Both configurations |
 | --- | --- |
 | Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2` |
-| Platform | Linux ARM64, 2× DGX Spark |
+| Platform | Linux ARM64 |
 | Checkpoint | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
-| Parallelism | TP2 |
 | Speculative decoding | DSpark K4 with Copy Drafter (initial cap 8, maximum 12) |
 | KV cache | 2 GiB per GPU |
-| Context limit | 262,144 tokens by default in this guide, or [1,048,576 tokens](#optional-1m-context) per request, including output |
-| Serving slots | Up to 6 sequences, subject to available KV cache |
+| Default context limit | 262,144 tokens per request, including output |
 | API model name | `deepseek-v4.1-flash` |
+
+## Serving Options
+
+| Option | DGX Spark configuration | Global expert slots | Max sequences | Expert and Engram cache per host |
+| --- | --- | ---: | ---: | ---: |
+| A | Single (TP1) | 5,555 | 4 | ~464 GiB |
+| B | Dual (TP2) | 11,240 | 6 | ~229 GiB |
 
 ## Prerequisites
 
-Both nodes need Docker with GPU support, the Hugging Face CLI, local NVMe storage and tested RoCE/NCCL connectivity. The head needs passwordless SSH access to the worker and permission to run Docker there.
+Each host needs Docker with GPU support, the Hugging Face CLI and local NVMe storage. Allow about 510 GB for the checkpoint on each host, plus space for the caches above, the Docker image and compiled kernels.
 
 Run the following on **each host**, outside Docker. The script requires root or sudo access. It applies and saves the settings for subsequent boots.
 
@@ -40,7 +39,7 @@ curl -fL \
 bash simple-memory-settings.sh
 ```
 
-Select **2**, enter **150** and **20** in that order, then exit with **0**. Verify both hosts.
+Select **2**, enter **150** and **20** in that order, then exit with **0**. Verify the settings on each host.
 
 ```bash
 sysctl vm.swappiness vm.compaction_proactiveness
@@ -57,9 +56,9 @@ vm.compaction_proactiveness = 20
 | --- | --- | --- |
 | Target, DSpark and Engram tables | [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Complete repository, including configuration and tokenizer |
 
-## Step 1. Download on both nodes
+## Step 1. Download the model
 
-Use the same revision and absolute paths on both nodes. Each node needs about 510 GB for the checkpoint, plus approximately 229 GiB for the local expert and Engram caches. Leave room for the Docker image and compiled kernels.
+Run on the single Spark or on both TP2 nodes. Use the same revision and absolute paths on both nodes for TP2.
 
 ```bash
 HOST_AI_DIR="$HOME/AI"
@@ -69,25 +68,14 @@ MODEL_ID="deepseek-ai/DeepSeek-V4.1-Flash-1214"
 MODEL_NAME="DeepSeek-V4.1-Flash-1214"
 MODEL_REVISION="1589ebaad349c28fa53ee02584ff0b48c1728522"
 
-mkdir -p "$MODEL_ROOT" "$HF_CACHE_DIR" "$HOST_AI_DIR/ds41-1214-tp2"
+mkdir -p "$MODEL_ROOT" "$HF_CACHE_DIR"
 hf download "$MODEL_ID" --revision "$MODEL_REVISION" \
   --local-dir "$MODEL_ROOT/$MODEL_NAME"
 ```
 
-Each node should have the following directories.
+## Step 2. Pull the image
 
-```text
-$HOST_AI_DIR/
-├── Model/
-│   └── DeepSeek-V4.1-Flash-1214/
-├── ds41-1214-tp2/
-└── vllm/
-    └── hf_cache/
-```
-
-Keep `ds41-1214-tp2` writable on each node's local SSD between restarts.
-
-## Step 2. Pull the image on both nodes
+Run on each host.
 
 ```bash
 VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
@@ -96,9 +84,99 @@ docker pull "$VLLM_IMAGE"
 docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
 ```
 
-Confirm that the image digest matches on both nodes. The launcher does not copy images or model files.
+## Step 3. Start the server
 
-## Step 3. Obtain the cluster helper on the head
+<details>
+<summary><strong>Option A. Single DGX Spark (TP1)</strong></summary>
+
+### Open the container
+
+```bash
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
+HOST_AI_DIR="$HOME/AI"
+CACHE_DIR="$HOST_AI_DIR/ds41-1214-tp1"
+mkdir -p "$CACHE_DIR"
+
+docker run -it \
+  --rm \
+  --gpus all \
+  --ipc=host \
+  --cap-add=IPC_LOCK \
+  --security-opt seccomp=unconfined \
+  --ulimit memlock=-1 \
+  --ulimit stack=67108864 \
+  --ulimit core=0 \
+  --cpuset-cpus=0-9,15-19 \
+  -p 8000:8000 \
+  -v "$HOST_AI_DIR/Model/DeepSeek-V4.1-Flash-1214:/model:ro" \
+  -v "$CACHE_DIR:/cache" \
+  -v "$HOST_AI_DIR/vllm/hf_cache:/root/.cache/huggingface" \
+  -e NCCL_IB_DISABLE=1 \
+  -e NCCL_NET=Socket \
+  -e SPARKNET_ROCE_PROXY_CPU=none \
+  -e VLLM_DISABLE_PYNCCL=1 \
+  -e VLLM_DISTRIBUTED_USE_SPLIT_GROUP=0 \
+  --entrypoint /bin/bash \
+  "$VLLM_IMAGE"
+```
+
+### Run vLLM inside the container
+
+```bash
+vllm serve /model \
+  --served-model-name deepseek-v4.1-flash \
+  --host 0.0.0.0 \
+  --port 8000 \
+  --distributed-executor-backend uni \
+  --tensor-parallel-size 1 \
+  --load-format direct \
+  --dtype bfloat16 \
+  --attention-backend TILELANG \
+  --linear-backend tilelang \
+  --moe-backend tilelang \
+  --engram-config '{"table_memory":"disk","disk_resident_scales":false,"projection_tp":true}' \
+  --additional-config '{"ced":{"prefix_extend":false,"replay_window":128},"display_carveout_weights":false,"expert_offload":{"cache_dir":"/cache/ds41_expert_slots","global_pool":true,"global_slots":5555,"half_life":128,"hotlist":"multidomain","hotlist_mode":"pure","lookahead":true,"lookahead_cap":2,"lookahead_topk":4,"lru_window_frac":0.5,"prefill_protect_rows":24,"slots":108,"static_slots":0,"offload_dspark":true,"dspark_slots":96},"l2_prefetch":{"enabled":true,"ffn_mb":12,"grid":2,"next_mb":12,"wo_bands":"17-32=12","wo_mb":15},"sink":{"enabled":true},"scheduler":{"prefill_layer_segments":{"enabled":true,"min_tokens":3840,"boundaries":[2,5,8,11,14,17,20],"max_interleave_steps":1}}}' \
+  --gpu-memory-utilization 0.82 \
+  --kv-cache-memory-bytes 2147483648 \
+  --mm-processor-cache-gb 0 \
+  --block-size 256 \
+  --enable-prefix-caching \
+  --prefix-cache-retention-interval 8192 \
+  --enable-chunked-prefill \
+  --max-model-len 262144 \
+  --max-num-seqs 4 \
+  --max-num-batched-tokens 4096 \
+  --long-prefill-token-threshold 4065 \
+  --compilation-config '{"cudagraph_mode":"PIECEWISE","custom_ops":["all"],"cudagraph_capture_sizes":[1,2,3,4,6,8,12,16,20]}' \
+  --max-cudagraph-capture-size 20 \
+  --no-enable-flashinfer-autotune \
+  --tokenizer-mode deepseek_v41 \
+  --reasoning-parser deepseek_v41 \
+  --tool-call-parser deepseek_v41 \
+  --enable-auto-tool-choice \
+  --speculative-config '{"method":"dspark","num_speculative_tokens":4,"draft_tensor_parallel_size":1,"attention_backend":"TILELANG","draft_sample_method":"greedy","rejection_sample_method":"block","enable_adaptive_verification":true,"copy_drafts_initial_drafts":8,"copy_drafts_max_drafts":12}'
+```
+
+</details>
+
+<details>
+<summary><strong>Option B. Dual DGX Spark (TP2)</strong></summary>
+
+> [!IMPORTANT]
+> **Complete the [Multi-Node Cluster Setup](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile#multi-node-cluster-setup) and verify communication between both Sparks before running TP2.** Follow NVIDIA's [Connect Multiple DGX Sparks](https://build.nvidia.com/spark/connect-multiple-sparks) and [Set Up NCCL](https://build.nvidia.com/spark/nccl/stacked-sparks) instructions.
+
+> [!WARNING]
+> **The head DGX Spark needs `run_cluster_dual.sh`.** Download the [cluster launcher](https://github.com/gpdev-Pilcothink/DGX_Spark_vllm_Dockerfile/blob/b13f064cb3e6e04c2969e981f07717b220005db3/run_cluster_dual.sh) separately. Pulling the image does not install it. Start the cluster from the directory containing the script.
+
+The head needs passwordless SSH access to the worker and permission to run Docker there. Confirm that the image digest matches on both nodes. The launcher does not copy images or model files.
+
+On **both nodes**, create the local cache directory and keep it writable between restarts.
+
+```bash
+mkdir -p "$HOME/AI/ds41-1214-tp2"
+```
+
+### Obtain the cluster helper on the head
 
 ```bash
 mkdir -p "$HOME/dgx-spark-vllm"
@@ -111,11 +189,11 @@ curl -fL \
 echo 'ad3a7bfc8a47989fa4c74e4f8c6d77acf44a60c36b523ef84dbd6d211267be83  run_cluster_dual.sh' | sha256sum -c -
 ```
 
-## Step 4. Start from the head
+### Start from the head
 
 Replace `<FABRIC_INTERFACE>`, `<RDMA_HCA>` and `<WORKER_FABRIC_IP>` with your fabric settings. Check `ip -br -4 addr` and `ibdev2netdev` on both nodes. This example assumes matching device names and distinct fabric IP addresses.
 
-Run only on the head. The launcher uses host networking and starts the worker automatically. Keep port 8000 available for the API and 29501 for the distributed master.
+Run the following command on the head only. The launcher uses host networking and starts the worker automatically. Keep port 8000 available for the API and 29501 for the distributed master.
 
 ```bash
 cd "$HOME/dgx-spark-vllm"
@@ -190,7 +268,7 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
 
 ### Optional 1M context
 
-To allow up to **1,048,576 tokens per request** (input and output combined), replace the `--max-model-len` line in Step 4 before starting the server on the head.
+To allow up to **1,048,576 tokens per request** (input and output combined), replace the `--max-model-len` line in the TP2 command before starting the server on the head.
 
 ```diff
 -    --max-model-len 262144 \
@@ -199,9 +277,11 @@ To allow up to **1,048,576 tokens per request** (input and output combined), rep
 
 The six serving slots share the available KV cache. Fewer requests can run concurrently at long context lengths.
 
-### Verify the server
+</details>
 
-From another terminal on the head, check for HTTP 200, model ID `deepseek-v4.1-flash` and a generated answer. Remote clients use `http://<HEAD_API_HOST>:8000/v1`.
+## Verify the server
+
+From another terminal on the single Spark or the TP2 head, check for HTTP 200, model ID `deepseek-v4.1-flash` and a generated answer. Remote clients use `http://<HEAD_API_HOST>:8000/v1`.
 
 ```bash
 MODEL_NAME="deepseek-v4.1-flash"
@@ -212,11 +292,117 @@ curl -fsS http://127.0.0.1:8000/v1/chat/completions \
   -d "{\"model\":\"$MODEL_NAME\",\"messages\":[{\"role\":\"user\",\"content\":\"Return only the sum of 234 and 567 as a number.\"}],\"max_tokens\":128,\"chat_template_kwargs\":{\"thinking\":false}}"
 ```
 
-Press Ctrl+C in the launch terminal to stop the cluster.
+Press Ctrl+C in the launch terminal to stop the server.
 
 ## Test Results
 
-### 1. llama-benchy
+<details>
+<summary><strong>TP1 · Single DGX Spark · llama-benchy and SpeedBench</strong></summary>
+
+#### 1. llama-benchy
+
+```bash
+llama-benchy \
+  --base-url "http://<HEAD_API_HOST>:8000/v1" \
+  --model deepseek-v4.1-flash \
+  --tg 512 \
+  --depth 0 2048 4096 8192 16384 \
+  --concurrency 1 \
+  --exact-tg
+```
+
+##### Run 1
+
+```text
+| model               |            test |           t/s |     peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
+|:--------------------|----------------:|--------------:|-------------:|------------------:|------------------:|------------------:|
+| deepseek-v4.1-flash |          pp2048 | 186.92 ± 3.12 |              |  9432.66 ± 433.92 |  9429.64 ± 433.92 |  9433.00 ± 433.90 |
+| deepseek-v4.1-flash |           tg512 |  16.91 ± 0.70 | 28.33 ± 3.68 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d2048 | 326.16 ± 6.83 |              |  10589.69 ± 93.23 |  10586.67 ± 93.23 |  10589.69 ± 93.23 |
+| deepseek-v4.1-flash |   tg512 @ d2048 |  16.44 ± 1.12 | 26.00 ± 2.45 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d4096 | 329.48 ± 4.13 |              | 16140.16 ± 122.86 | 16137.14 ± 122.86 | 16140.16 ± 122.86 |
+| deepseek-v4.1-flash |   tg512 @ d4096 |  16.89 ± 0.05 | 30.00 ± 7.12 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d8192 | 410.16 ± 4.62 |              | 21432.24 ± 326.30 | 21429.22 ± 326.30 | 21432.24 ± 326.30 |
+| deepseek-v4.1-flash |   tg512 @ d8192 |  16.65 ± 0.43 | 24.67 ± 0.47 |                   |                   |                   |
+| deepseek-v4.1-flash | pp2048 @ d16384 | 517.05 ± 4.48 |              | 30369.37 ± 235.70 | 30366.35 ± 235.70 | 30369.37 ± 235.70 |
+| deepseek-v4.1-flash |  tg512 @ d16384 |  16.02 ± 0.28 | 27.67 ± 3.30 |                   |                   |                   |
+
+llama-benchy (0.4.1.dev1+ge9be34457)
+date: 2026-12-21 11:17:58 | latency mode: api
+```
+
+##### Run 2
+
+```text
+| model               |            test |           t/s |     peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
+|:--------------------|----------------:|--------------:|-------------:|------------------:|------------------:|------------------:|
+| deepseek-v4.1-flash |          pp2048 | 186.00 ± 5.92 |              |  9476.20 ± 207.18 |  9473.63 ± 207.18 |  9476.59 ± 207.13 |
+| deepseek-v4.1-flash |           tg512 |  16.13 ± 0.54 | 26.00 ± 2.45 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d2048 | 325.11 ± 8.45 |              | 10763.12 ± 428.16 | 10760.55 ± 428.16 | 10763.12 ± 428.16 |
+| deepseek-v4.1-flash |   tg512 @ d2048 |  15.38 ± 0.09 | 24.00 ± 1.41 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d4096 | 333.35 ± 3.72 |              |  15728.02 ± 62.22 |  15725.45 ± 62.22 |  15728.02 ± 62.22 |
+| deepseek-v4.1-flash |   tg512 @ d4096 |  16.65 ± 1.01 | 31.33 ± 9.74 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d8192 | 411.63 ± 7.25 |              | 21296.06 ± 251.14 | 21293.48 ± 251.14 | 21296.06 ± 251.14 |
+| deepseek-v4.1-flash |   tg512 @ d8192 |  15.96 ± 0.46 | 25.00 ± 1.41 |                   |                   |                   |
+| deepseek-v4.1-flash | pp2048 @ d16384 | 519.64 ± 3.67 |              | 30245.65 ± 181.04 | 30243.08 ± 181.04 | 30245.65 ± 181.04 |
+| deepseek-v4.1-flash |  tg512 @ d16384 |  16.47 ± 0.71 | 27.67 ± 4.50 |                   |                   |                   |
+
+llama-benchy (0.4.1.dev1+ge9be34457)
+date: 2026-12-21 11:34:16 | latency mode: api
+```
+
+#### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench)
+
+```text
+/// SPEEDBENCH                                                              1/13   vLLM   2026-12-21 12:51
+deepseek-v4.1-flash                                                                               24/24 OK
+1,024 in  /  128 max out  /  C1  /  3 runs  /  1 warmup
+──────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1 Decode   2 Prefill   3 TTFT   4 Total    tok/s
+
+› PROSE       █████████████████████████████████████░░░░░░░░░  ~18.99 ± 0.67
+  CODE        ██████████████████████████████████░░░░░░░░░░░░  ~17.37 ± 2.56
+  JSON        ████████████████████████████████████░░░░░░░░░░  ~18.56 ± 1.75
+  RANDOM      ████████████████████████████████████████░░░░░░  ~20.84 ± 0.86
+  LITERATURE  ██████████████████████████████████████░░░░░░░░  ~19.91 ± 1.38
+  PATTERN     ██████████████████████████████████████████████  ~23.82 ± 2.20
+  MATH        █████████████████████████████████████████░░░░░  ~21.14 ± 1.89
+  REASONING   ██████████████████████████████████████████░░░░  ~21.83 ± 2.01
+```
+
+</details>
+
+### TP2 · Dual DGX Spark
+
+#### 1. llama-benchy
+
+```bash
+llama-benchy \
+  --base-url "http://<HEAD_API_HOST>:8000/v1" \
+  --model deepseek-v4.1-flash \
+  --tg 512 \
+  --depth 0 2048 4096 8192 16384 \
+  --concurrency 1 \
+  --exact-tg
+```
+
+```text
+| model               |            test |             t/s |      peak t/s |       ttfr (ms) |    est_ppt (ms) |   e2e_ttft (ms) |
+|:--------------------|----------------:|----------------:|--------------:|----------------:|----------------:|----------------:|
+| deepseek-v4.1-flash |          pp2048 |  943.71 ± 57.37 |               | 1797.19 ± 99.54 | 1794.73 ± 99.54 | 1797.49 ± 99.51 |
+| deepseek-v4.1-flash |           tg512 |    37.21 ± 0.40 |  49.33 ± 2.05 |                 |                 |                 |
+| deepseek-v4.1-flash |  pp2048 @ d2048 | 1586.43 ± 51.14 |               | 2215.89 ± 85.83 | 2213.44 ± 85.83 | 2216.08 ± 85.60 |
+| deepseek-v4.1-flash |   tg512 @ d2048 |    41.34 ± 2.64 |  55.00 ± 3.27 |                 |                 |                 |
+| deepseek-v4.1-flash |  pp2048 @ d4096 | 1663.88 ± 31.89 |               | 3179.47 ± 30.69 | 3177.02 ± 30.69 | 3179.47 ± 30.69 |
+| deepseek-v4.1-flash |   tg512 @ d4096 |    41.10 ± 2.10 | 63.33 ± 13.27 |                 |                 |                 |
+| deepseek-v4.1-flash |  pp2048 @ d8192 | 1904.59 ± 37.34 |               | 4614.06 ± 68.50 | 4611.61 ± 68.50 | 4614.06 ± 68.50 |
+| deepseek-v4.1-flash |   tg512 @ d8192 |    38.76 ± 2.61 |  58.00 ± 9.93 |                 |                 |                 |
+| deepseek-v4.1-flash | pp2048 @ d16384 |  2414.80 ± 3.57 |               | 6554.44 ± 45.73 | 6551.99 ± 45.73 | 6554.44 ± 45.73 |
+| deepseek-v4.1-flash |  tg512 @ d16384 |    41.26 ± 3.23 | 64.00 ± 19.10 |                 |                 |                 |
+
+llama-benchy (0.4.1.dev1+ge9be34457)
+date: 2026-12-21 11:58:57 | latency mode: api
+```
 
 ```bash
 llama-benchy \
@@ -248,7 +434,7 @@ llama-benchy (0.4.1.dev1+ge9be34457)
 date: 2026-12-21 08:07:43 | latency mode: api
 ```
 
-### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench)
+#### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench)
 
 ```text
 /// SPEEDBENCH                                                              1/12   vLLM   2026-12-21 08:34
@@ -267,7 +453,7 @@ deepseek-v4.1-flash                                                             
   REASONING   ██████████████████████████████████████████████  ~60.19 ± 7.37
 ```
 
-### 3. tool-eval-bench
+#### 3. tool-eval-bench
 
 ```text
 ╭────────────────────────────────────────────────────────── 🏆 Benchmark Complete ───────────────────────────────────────────────────────────╮
