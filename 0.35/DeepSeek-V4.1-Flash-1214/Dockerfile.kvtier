@@ -1,0 +1,23 @@
+FROM pilcothink/vllm_spark:0.35.0-ds41-1214-f1-top2-multi
+
+COPY spark_ds41_kv_slab /tmp/kvtier-build/spark_ds41_kv_slab
+COPY patch_spark_ds41.py test_gate1_kv_slab.py /tmp/kvtier-build/
+
+RUN /bin/bash -euo pipefail -c '\
+    PY_INC="$(/opt/venv/bin/python3 -c "import sysconfig; print(sysconfig.get_path(\"include\"))")" && \
+    EXT_SUFFIX="$(/opt/venv/bin/python3 -c "import sysconfig; print(sysconfig.get_config_var(\"EXT_SUFFIX\"))")" && \
+    SITE_PKGS="$(/opt/venv/bin/python3 -c "import sysconfig; print(sysconfig.get_path(\"purelib\"))")" && \
+    mkdir -p "$SITE_PKGS/spark_ds41_kv_slab" && \
+    cp /tmp/kvtier-build/spark_ds41_kv_slab/*.py "$SITE_PKGS/spark_ds41_kv_slab/" && \
+    gcc -O3 -mcpu=native -Wall -Wextra -Werror -fPIC -shared \
+        -I"$PY_INC" -I/usr/local/cuda/include \
+        /tmp/kvtier-build/spark_ds41_kv_slab/_slab_io.c \
+        -L/usr/local/cuda/lib64 -Wl,-rpath,/usr/local/cuda/lib64 -lcudart -lpthread \
+        -o "$SITE_PKGS/spark_ds41_kv_slab/_slab_io${EXT_SUFFIX}" && \
+    /opt/venv/bin/python3 /tmp/kvtier-build/patch_spark_ds41.py && \
+    /opt/venv/bin/python3 -m compileall -q "$SITE_PKGS/spark_ds41_kv_slab" && \
+    cp /tmp/kvtier-build/test_gate1_kv_slab.py /opt/ds41/test_gate1_kv_slab.py && \
+    uv pip check --python /opt/venv/bin/python3 && \
+    /opt/venv/bin/python3 -c "import spark_ds41_kv_slab._slab_io as s; assert s.xxh64(b\"spark\") > 0; print(\"SLAB_IO_IMPORT_OK\")" && \
+    rm -rf /tmp/kvtier-build \
+'
