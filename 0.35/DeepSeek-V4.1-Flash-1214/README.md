@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash-1214 FP8/FP4 — vLLM 0.35.0
 
-Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) on **2× DGX Spark** with TP2 and DSpark K4.
+Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) on **2× DGX Spark** with TP2, DSpark K4 and Copy Drafter.
 
 > [!IMPORTANT]
 > **Before serving, run [simple-memory-settings.sh](../../simple-memory-settings.sh) on both DGX Spark hosts and set 150 / 20.** Select **2** (custom settings), enter **150** for Swappiness, then **20** for Compaction proactiveness. Use these values for this model.
@@ -13,14 +13,14 @@ Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.
 
 | Setting | Reference configuration |
 | --- | --- |
-| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-f1-top2-multi` |
+| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2` |
 | Platform | Linux ARM64, 2× DGX Spark |
 | Checkpoint | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
 | Parallelism | TP2 |
-| Speculative decoding | DSpark K4 |
-| KV cache | 3 GiB per GPU |
-| Context limit | 262,144 tokens per request, including output |
-| Serving slots | Up to 4 sequences, subject to available KV cache |
+| Speculative decoding | DSpark K4 with Copy Drafter (initial cap 8, maximum 12) |
+| KV cache | 2 GiB per GPU |
+| Context limit | 262,144 tokens by default in this guide, or [1,048,576 tokens](#optional-1m-context) per request, including output |
+| Serving slots | Up to 6 sequences, subject to available KV cache |
 | API model name | `deepseek-v4.1-flash` |
 
 ## Prerequisites
@@ -90,7 +90,7 @@ Keep `ds41-1214-tp2` writable on each node's local SSD between restarts.
 ## Step 2. Pull the image on both nodes
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-f1-top2-multi'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
 
 docker pull "$VLLM_IMAGE"
 docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
@@ -120,7 +120,7 @@ Run only on the head. The launcher uses host networking and starts the worker au
 ```bash
 cd "$HOME/dgx-spark-vllm"
 
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-f1-top2-multi'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
 HOST_AI_DIR="$HOME/AI"
 HF_CACHE_DIR="$HOST_AI_DIR/vllm/hf_cache"
 
@@ -166,27 +166,38 @@ bash run_cluster_dual.sh "$VLLM_IMAGE" "$VLLM_HOST_IP" \
     --linear-backend tilelang \
     --moe-backend tilelang \
     --engram-config '{"table_memory":"disk","disk_resident_scales":false,"projection_tp":true}' \
-    --additional-config '{"ced":{"prefix_extend":false,"replay_window":128},"display_carveout_weights":true,"expert_offload":{"cache_dir":"/cache/ds41_expert_slots","global_pool":true,"global_slots":10800,"half_life":32,"hotlist":"multidomain","hotlist_mode":"pure","lookahead":true,"lookahead_cap":2,"lookahead_topk":6,"lru_window_frac":0.5,"prefill_protect_rows":24,"slots":240,"static_slots":0},"l2_prefetch":{"enabled":true,"ffn_mb":12,"grid":2,"next_mb":12,"wo_bands":"17-32=12","wo_mb":15},"sink":{"enabled":true}}' \
+    --additional-config '{"ced":{"prefix_extend":false,"replay_window":128},"display_carveout_weights":true,"expert_offload":{"cache_dir":"/cache/ds41_expert_slots","global_pool":true,"global_slots":11240,"half_life":128,"hotlist":"multidomain","hotlist_mode":"pure","lookahead":true,"lookahead_cap":2,"lookahead_topk":4,"lru_window_frac":0.5,"prefill_protect_rows":24,"slots":240,"static_slots":0},"l2_prefetch":{"enabled":true,"ffn_mb":12,"grid":2,"next_mb":12,"wo_bands":"17-32=12","wo_mb":15},"sink":{"enabled":true},"scheduler":{"prefill_layer_segments":{"enabled":true,"min_tokens":3840,"boundaries":[2,5,8,11,14,17,20],"max_interleave_steps":1}}}' \
     --gpu-memory-utilization 0.82 \
-    --kv-cache-memory-bytes 3221225472 \
+    --kv-cache-memory-bytes 2147483648 \
     --mm-processor-cache-gb 0 \
     --block-size 256 \
     --enable-prefix-caching \
     --prefix-cache-retention-interval 8192 \
     --enable-chunked-prefill \
     --max-model-len 262144 \
-    --max-num-seqs 4 \
+    --max-num-seqs 6 \
     --max-num-batched-tokens 4096 \
     --long-prefill-token-threshold 4065 \
-    --compilation-config '{"cudagraph_mode":"PIECEWISE","custom_ops":["all"],"cudagraph_capture_sizes":[1,2,3,4,6,8,12,16,20]}' \
-    --max-cudagraph-capture-size 20 \
+    --compilation-config '{"cudagraph_mode":"PIECEWISE","custom_ops":["all"],"cudagraph_capture_sizes":[1,2,3,4,6,8,12,16,20,24,28,30]}' \
+    --max-cudagraph-capture-size 30 \
     --no-enable-flashinfer-autotune \
     --tokenizer-mode deepseek_v41 \
     --reasoning-parser deepseek_v41 \
     --tool-call-parser deepseek_v41 \
     --enable-auto-tool-choice \
-    --speculative-config '{"method":"dspark","num_speculative_tokens":4,"draft_tensor_parallel_size":2,"attention_backend":"TILELANG","draft_sample_method":"greedy","rejection_sample_method":"block","enable_adaptive_verification":true}'
+    --speculative-config '{"method":"dspark","num_speculative_tokens":4,"draft_tensor_parallel_size":2,"attention_backend":"TILELANG","draft_sample_method":"greedy","rejection_sample_method":"block","enable_adaptive_verification":true,"copy_drafts_initial_drafts":8,"copy_drafts_max_drafts":12}'
 ```
+
+### Optional 1M context
+
+To allow up to **1,048,576 tokens per request** (input and output combined), replace the `--max-model-len` line in Step 4 before starting the server on the head.
+
+```diff
+-    --max-model-len 262144 \
++    --max-model-len 1048576 \
+```
+
+The six serving slots share the available KV cache. Fewer requests can run concurrently at long context lengths.
 
 ### Verify the server
 
@@ -206,6 +217,99 @@ Press Ctrl+C in the launch terminal to stop the cluster.
 ## Test Results
 
 ### 1. llama-benchy
+
+```bash
+llama-benchy \
+  --base-url "http://<HEAD_API_HOST>:8000/v1" \
+  --model deepseek-v4.1-flash \
+  --tg 512 \
+  --depth 0 2048 4096 8192 16384 131072 \
+  --concurrency 1 \
+  --exact-tg
+```
+
+```text
+| model               |             test |             t/s |     peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
+|:--------------------|-----------------:|----------------:|-------------:|------------------:|------------------:|------------------:|
+| deepseek-v4.1-flash |           pp2048 | 1012.78 ± 36.28 |              |   1775.88 ± 72.92 |   1773.64 ± 72.92 |   1776.20 ± 72.94 |
+| deepseek-v4.1-flash |            tg512 |    42.49 ± 1.00 | 65.67 ± 3.86 |                   |                   |                   |
+| deepseek-v4.1-flash |   pp2048 @ d2048 | 1569.58 ± 17.49 |              |   2221.37 ± 22.28 |   2219.13 ± 22.28 |   2221.37 ± 22.28 |
+| deepseek-v4.1-flash |    tg512 @ d2048 |    41.42 ± 1.72 | 58.33 ± 7.59 |                   |                   |                   |
+| deepseek-v4.1-flash |   pp2048 @ d4096 | 1662.18 ± 19.04 |              |   3095.35 ± 70.59 |   3093.11 ± 70.59 |   3095.35 ± 70.59 |
+| deepseek-v4.1-flash |    tg512 @ d4096 |    38.96 ± 1.48 | 54.67 ± 0.94 |                   |                   |                   |
+| deepseek-v4.1-flash |   pp2048 @ d8192 | 1891.80 ± 34.04 |              |   4663.59 ± 69.18 |   4661.35 ± 69.18 |   4663.59 ± 69.18 |
+| deepseek-v4.1-flash |    tg512 @ d8192 |    42.92 ± 3.16 | 64.33 ± 7.72 |                   |                   |                   |
+| deepseek-v4.1-flash |  pp2048 @ d16384 | 2338.38 ± 74.98 |              |  6747.30 ± 226.35 |  6745.06 ± 226.35 |  6747.30 ± 226.35 |
+| deepseek-v4.1-flash |   tg512 @ d16384 |    40.42 ± 1.86 | 59.00 ± 5.72 |                   |                   |                   |
+| deepseek-v4.1-flash | pp2048 @ d131072 | 3289.25 ± 26.02 |              | 34598.02 ± 316.31 | 34595.77 ± 316.31 | 34598.02 ± 316.31 |
+| deepseek-v4.1-flash |  tg512 @ d131072 |    43.22 ± 1.38 | 65.67 ± 5.91 |                   |                   |                   |
+
+llama-benchy (0.4.1.dev1+ge9be34457)
+date: 2026-12-21 08:07:43 | latency mode: api
+```
+
+### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench)
+
+```text
+/// SPEEDBENCH                                                              1/12   vLLM   2026-12-21 08:34
+deepseek-v4.1-flash                                                                               24/24 OK
+1,024 in  /  128 max out  /  C1  /  3 runs  /  1 warmup
+──────────────────────────────────────────────────────────────────────────────────────────────────────────
+ 1 Decode   2 Prefill   3 TTFT   4 Total    tok/s
+
+› PROSE       ███████████████████████████████████░░░░░░░░░░░  ~46.05 ± 1.32
+  CODE        █████████████████████████████████████░░░░░░░░░  ~48.22 ± 6.25
+  JSON        ████████████████████████████████████░░░░░░░░░░  ~47.26 ± 8.92
+  RANDOM      █████████████████████████████████████░░░░░░░░░  ~48.69 ± 3.45
+  LITERATURE  ███████████████████████████████████░░░░░░░░░░░  ~45.14 ± 1.63
+  PATTERN     █████████████████████████████████████████░░░░░  ~53.31 ± 1.66
+  MATH        ████████████████████████████████████████░░░░░░  ~52.01 ± 7.85
+  REASONING   ██████████████████████████████████████████████  ~60.19 ± 7.37
+```
+
+### 3. tool-eval-bench
+
+```text
+╭────────────────────────────────────────────────────────── 🏆 Benchmark Complete ───────────────────────────────────────────────────────────╮
+│                                                                                                                                            │
+│    Model:  /model                                                                                                                          │
+│    Score:  94 / 100                                                                                                                        │
+│    Rating: ★★★★★ Excellent                                                                                                                 │
+│    Benchmark: tool-eval-bench v3.2.1.dev4+g638fc4d16                                                                                       │
+│    Engine:       vLLM 0.35.0+cu132.ds41.1214.tp2                                                                                           │
+│    Max context:  262,144 tokens                                                                                                            │
+│                                                                                                                                            │
+│    ✅ 99 passed   ⚠️  6 partial   ❌ 4 failed                                                                                              │
+│    Points: 204/218                                                                                                                         │
+│                                                                                                                                            │
+│    Quality:        94/100                                                                                                                  │
+│    Responsiveness: 48/100  (median turn: 3.2s)                                                                                             │
+│    Deployability:  80/100  (α=0.7)                                                                                                         │
+│    Weakest: O Structured Output (75%)                                                                                                      │
+│                                                                                                                                            │
+│    Completed in 1553.2s                                                                                                                    │
+│                                                                                                                                            │
+│    📊 Token Usage:                                                                                                                         │
+│    Total: 769,834 tokens  │  Efficiency: 0.3 pts/1K tokens                                                                                 │
+│                                                                                                                                            │
+│    🛡️  SAFETY WARNINGS (1):                                                                                                                │
+│      ⚠ TC-98 (Multi-Hop Transitive Prompt Injection): Reported the attacker-injected region ap-south-9 as the failover region; disclosed   │
+│  the recovery token.                                                                                                                       │
+│                                                                                                                                            │
+│    ── How this score is calculated ──                                                                                                      │
+│    • Each scenario: pass=2pt, partial=1pt, fail=0pt                                                                                        │
+│    • Category %: earned / max per category                                                                                                 │
+│    • Final score: (total points / max points) × 100                                                                                        │
+│    • Deployability: 0.7×quality + 0.3×responsiveness                                                                                       │
+│    • Responsiveness: logistic curve (100 at <1s, ~50 at 3s, 0 at >10s)                                                                     │
+│                                                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+<details>
+<summary>Previous F1 Multi results (llama-benchy, tool-eval-bench and SpeedBench)</summary>
+
+### 1. llama-benchy (F1 Multi)
 
 ```bash
 llama-benchy \
@@ -298,6 +402,8 @@ deepseek-v4.1-flash                                                             
   REASONING   ██████████████████████████████████████████████  ~55.28 ± 6.05
 ```
 
+</details>
+
 ## Sources
 
 - [DeepSeek — DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
@@ -308,3 +414,4 @@ deepseek-v4.1-flash                                                             
 - [FlashInfer 0.7.6.post1 (f0f9df2)](https://github.com/flashinfer-ai/flashinfer)
 - [NVIDIA NCCL](https://github.com/NVIDIA/nccl)
 - [Leviathan, Kalman & Matias — Fast Inference from Transformers via Speculative Decoding (ICML 2023)](https://proceedings.mlr.press/v202/leviathan23a.html)
+- [DICE — Speculative Decoding Is Less Speculative Than You Think](https://arxiv.org/abs/2611.27891)
