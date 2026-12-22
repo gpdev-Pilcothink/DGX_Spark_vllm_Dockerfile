@@ -7,7 +7,7 @@ Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.
 
 | Setting | Both configurations |
 | --- | --- |
-| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2` |
+| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1` |
 | Platform | Linux ARM64 |
 | Checkpoint | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
 | Speculative decoding | DSpark K4 with Copy Drafter (initial cap 8, maximum 12) |
@@ -78,7 +78,7 @@ hf download "$MODEL_ID" --revision "$MODEL_REVISION" \
 Run on each host.
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
 
 docker pull "$VLLM_IMAGE"
 docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
@@ -92,7 +92,7 @@ docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
 ### Open the container
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
 HOST_AI_DIR="$HOME/AI"
 CACHE_DIR="$HOST_AI_DIR/ds41-1214-tp1"
 mkdir -p "$CACHE_DIR"
@@ -198,7 +198,7 @@ Run the following command on the head only. The launcher uses host networking an
 ```bash
 cd "$HOME/dgx-spark-vllm"
 
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
 HOST_AI_DIR="$HOME/AI"
 HF_CACHE_DIR="$HOST_AI_DIR/vllm/hf_cache"
 
