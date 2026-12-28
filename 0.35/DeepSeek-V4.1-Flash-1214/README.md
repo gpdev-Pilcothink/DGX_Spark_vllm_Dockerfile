@@ -7,7 +7,7 @@ Serve [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.
 
 | Setting | Both configurations |
 | --- | --- |
-| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1` |
+| Docker image | `pilcothink/vllm_spark:0.35.0-ds41-1214-v2.2` |
 | Platform | Linux ARM64 |
 | Checkpoint | `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
 | Speculative decoding | DSpark K4 with Copy Drafter (initial cap 8, maximum 12) |
@@ -78,7 +78,7 @@ hf download "$MODEL_ID" --revision "$MODEL_REVISION" \
 Run on each host.
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.2'
 
 docker pull "$VLLM_IMAGE"
 docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
@@ -92,7 +92,7 @@ docker image inspect "$VLLM_IMAGE" --format '{{index .RepoDigests 0}}'
 ### Open the container
 
 ```bash
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.2'
 HOST_AI_DIR="$HOME/AI"
 CACHE_DIR="$HOST_AI_DIR/ds41-1214-tp1"
 mkdir -p "$CACHE_DIR"
@@ -198,7 +198,7 @@ Run the following command on the head only. The launcher uses host networking an
 ```bash
 cd "$HOME/dgx-spark-vllm"
 
-VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.1'
+VLLM_IMAGE='pilcothink/vllm_spark:0.35.0-ds41-1214-v2.2'
 HOST_AI_DIR="$HOME/AI"
 HF_CACHE_DIR="$HOST_AI_DIR/vllm/hf_cache"
 
@@ -297,7 +297,7 @@ Press Ctrl+C in the launch terminal to stop the server.
 ## Test Results
 
 <details>
-<summary><strong>TP1 · Single DGX Spark · llama-benchy and SpeedBench</strong></summary>
+<summary><strong>TP1 · Single DGX Spark · llama-benchy and SpeedBench (v2)</strong></summary>
 
 #### 1. llama-benchy
 
@@ -374,7 +374,7 @@ deepseek-v4.1-flash                                                             
 
 ### TP2 · Dual DGX Spark
 
-#### 1. llama-benchy
+#### 1. llama-benchy (v2.2)
 
 ```bash
 llama-benchy \
@@ -387,21 +387,21 @@ llama-benchy \
 ```
 
 ```text
-| model               |            test |             t/s |      peak t/s |       ttfr (ms) |    est_ppt (ms) |   e2e_ttft (ms) |
-|:--------------------|----------------:|----------------:|--------------:|----------------:|----------------:|----------------:|
-| deepseek-v4.1-flash |          pp2048 |  943.71 ± 57.37 |               | 1797.19 ± 99.54 | 1794.73 ± 99.54 | 1797.49 ± 99.51 |
-| deepseek-v4.1-flash |           tg512 |    37.21 ± 0.40 |  49.33 ± 2.05 |                 |                 |                 |
-| deepseek-v4.1-flash |  pp2048 @ d2048 | 1586.43 ± 51.14 |               | 2215.89 ± 85.83 | 2213.44 ± 85.83 | 2216.08 ± 85.60 |
-| deepseek-v4.1-flash |   tg512 @ d2048 |    41.34 ± 2.64 |  55.00 ± 3.27 |                 |                 |                 |
-| deepseek-v4.1-flash |  pp2048 @ d4096 | 1663.88 ± 31.89 |               | 3179.47 ± 30.69 | 3177.02 ± 30.69 | 3179.47 ± 30.69 |
-| deepseek-v4.1-flash |   tg512 @ d4096 |    41.10 ± 2.10 | 63.33 ± 13.27 |                 |                 |                 |
-| deepseek-v4.1-flash |  pp2048 @ d8192 | 1904.59 ± 37.34 |               | 4614.06 ± 68.50 | 4611.61 ± 68.50 | 4614.06 ± 68.50 |
-| deepseek-v4.1-flash |   tg512 @ d8192 |    38.76 ± 2.61 |  58.00 ± 9.93 |                 |                 |                 |
-| deepseek-v4.1-flash | pp2048 @ d16384 |  2414.80 ± 3.57 |               | 6554.44 ± 45.73 | 6551.99 ± 45.73 | 6554.44 ± 45.73 |
-| deepseek-v4.1-flash |  tg512 @ d16384 |    41.26 ± 3.23 | 64.00 ± 19.10 |                 |                 |                 |
+| model               |            test |             t/s |      peak t/s |        ttfr (ms) |     est_ppt (ms) |    e2e_ttft (ms) |
+|:--------------------|----------------:|----------------:|--------------:|-----------------:|-----------------:|-----------------:|
+| deepseek-v4.1-flash |          pp2048 |  1012.53 ± 5.20 |               |  1765.15 ± 17.04 |  1763.16 ± 17.04 |  1765.45 ± 17.07 |
+| deepseek-v4.1-flash |           tg512 |    44.64 ± 3.77 | 67.00 ± 17.45 |                  |                  |                  |
+| deepseek-v4.1-flash |  pp2048 @ d2048 | 1568.79 ± 59.86 |               |  2195.00 ± 22.61 |  2193.01 ± 22.61 |  2195.00 ± 22.61 |
+| deepseek-v4.1-flash |   tg512 @ d2048 |    42.93 ± 3.22 | 66.33 ± 14.38 |                  |                  |                  |
+| deepseek-v4.1-flash |  pp2048 @ d4096 | 1626.80 ± 52.29 |               | 3285.64 ± 188.80 | 3283.65 ± 188.80 | 3285.64 ± 188.80 |
+| deepseek-v4.1-flash |   tg512 @ d4096 |    43.03 ± 2.74 |  62.00 ± 4.97 |                  |                  |                  |
+| deepseek-v4.1-flash |  pp2048 @ d8192 | 1946.28 ± 33.34 |               |  4497.98 ± 95.68 |  4495.99 ± 95.68 |  4497.98 ± 95.68 |
+| deepseek-v4.1-flash |   tg512 @ d8192 |    44.17 ± 1.89 | 72.67 ± 17.21 |                  |                  |                  |
+| deepseek-v4.1-flash | pp2048 @ d16384 | 2436.75 ± 22.07 |               |  6470.14 ± 15.40 |  6468.16 ± 15.40 |  6470.14 ± 15.40 |
+| deepseek-v4.1-flash |  tg512 @ d16384 |    41.31 ± 2.56 |  53.33 ± 0.47 |                  |                  |                  |
 
 llama-benchy (0.4.1.dev1+ge9be34457)
-date: 2026-12-21 11:58:57 | latency mode: api
+date: 2026-12-28 06:03:23 | latency mode: api
 ```
 
 ```bash
@@ -415,26 +415,26 @@ llama-benchy \
 ```
 
 ```text
-| model               |             test |             t/s |     peak t/s |         ttfr (ms) |      est_ppt (ms) |     e2e_ttft (ms) |
-|:--------------------|-----------------:|----------------:|-------------:|------------------:|------------------:|------------------:|
-| deepseek-v4.1-flash |           pp2048 | 1012.78 ± 36.28 |              |   1775.88 ± 72.92 |   1773.64 ± 72.92 |   1776.20 ± 72.94 |
-| deepseek-v4.1-flash |            tg512 |    42.49 ± 1.00 | 65.67 ± 3.86 |                   |                   |                   |
-| deepseek-v4.1-flash |   pp2048 @ d2048 | 1569.58 ± 17.49 |              |   2221.37 ± 22.28 |   2219.13 ± 22.28 |   2221.37 ± 22.28 |
-| deepseek-v4.1-flash |    tg512 @ d2048 |    41.42 ± 1.72 | 58.33 ± 7.59 |                   |                   |                   |
-| deepseek-v4.1-flash |   pp2048 @ d4096 | 1662.18 ± 19.04 |              |   3095.35 ± 70.59 |   3093.11 ± 70.59 |   3095.35 ± 70.59 |
-| deepseek-v4.1-flash |    tg512 @ d4096 |    38.96 ± 1.48 | 54.67 ± 0.94 |                   |                   |                   |
-| deepseek-v4.1-flash |   pp2048 @ d8192 | 1891.80 ± 34.04 |              |   4663.59 ± 69.18 |   4661.35 ± 69.18 |   4663.59 ± 69.18 |
-| deepseek-v4.1-flash |    tg512 @ d8192 |    42.92 ± 3.16 | 64.33 ± 7.72 |                   |                   |                   |
-| deepseek-v4.1-flash |  pp2048 @ d16384 | 2338.38 ± 74.98 |              |  6747.30 ± 226.35 |  6745.06 ± 226.35 |  6747.30 ± 226.35 |
-| deepseek-v4.1-flash |   tg512 @ d16384 |    40.42 ± 1.86 | 59.00 ± 5.72 |                   |                   |                   |
-| deepseek-v4.1-flash | pp2048 @ d131072 | 3289.25 ± 26.02 |              | 34598.02 ± 316.31 | 34595.77 ± 316.31 | 34598.02 ± 316.31 |
-| deepseek-v4.1-flash |  tg512 @ d131072 |    43.22 ± 1.38 | 65.67 ± 5.91 |                   |                   |                   |
+| model               |             test |             t/s |      peak t/s |          ttfr (ms) |       est_ppt (ms) |      e2e_ttft (ms) |
+|:--------------------|-----------------:|----------------:|--------------:|-------------------:|-------------------:|-------------------:|
+| deepseek-v4.1-flash |           pp2048 | 1005.10 ± 15.90 |               |    1780.55 ± 49.91 |    1778.26 ± 49.91 |    1781.02 ± 49.93 |
+| deepseek-v4.1-flash |            tg512 |    44.15 ± 1.67 | 72.33 ± 10.50 |                    |                    |                    |
+| deepseek-v4.1-flash |   pp2048 @ d2048 |  1573.90 ± 9.31 |               |    2246.37 ± 52.43 |    2244.08 ± 52.43 |    2246.37 ± 52.43 |
+| deepseek-v4.1-flash |    tg512 @ d2048 |    45.69 ± 2.25 | 79.33 ± 11.12 |                    |                    |                    |
+| deepseek-v4.1-flash |   pp2048 @ d4096 | 1635.83 ± 16.34 |               |   3242.04 ± 109.98 |   3239.75 ± 109.98 |   3242.04 ± 109.98 |
+| deepseek-v4.1-flash |    tg512 @ d4096 |    42.86 ± 3.68 |  57.00 ± 5.89 |                    |                    |                    |
+| deepseek-v4.1-flash |   pp2048 @ d8192 | 1928.48 ± 25.52 |               |    4574.19 ± 85.47 |    4571.90 ± 85.47 |    4574.19 ± 85.47 |
+| deepseek-v4.1-flash |    tg512 @ d8192 |    43.18 ± 2.16 | 79.00 ± 27.65 |                    |                    |                    |
+| deepseek-v4.1-flash |  pp2048 @ d16384 | 2312.21 ± 67.37 |               |   6770.63 ± 166.01 |   6768.35 ± 166.01 |   6770.63 ± 166.01 |
+| deepseek-v4.1-flash |   tg512 @ d16384 |    41.64 ± 1.78 |  58.67 ± 7.04 |                    |                    |                    |
+| deepseek-v4.1-flash | pp2048 @ d131072 | 3088.06 ± 98.82 |               | 36883.87 ± 1149.02 | 36881.59 ± 1149.02 | 36883.87 ± 1149.02 |
+| deepseek-v4.1-flash |  tg512 @ d131072 |    42.46 ± 0.13 |  59.00 ± 3.56 |                    |                    |                    |
 
 llama-benchy (0.4.1.dev1+ge9be34457)
-date: 2026-12-21 08:07:43 | latency mode: api
+date: 2026-12-28 06:08:36 | latency mode: api
 ```
 
-#### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench)
+#### 2. [SpeedBench](https://github.com/gpdev-Pilcothink/SpeedBench) (v2)
 
 ```text
 /// SPEEDBENCH                                                              1/12   vLLM   2026-12-21 08:34
@@ -453,7 +453,7 @@ deepseek-v4.1-flash                                                             
   REASONING   ██████████████████████████████████████████████  ~60.19 ± 7.37
 ```
 
-#### 3. tool-eval-bench
+#### 3. tool-eval-bench (v2)
 
 ```text
 ╭────────────────────────────────────────────────────────── 🏆 Benchmark Complete ───────────────────────────────────────────────────────────╮
