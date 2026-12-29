@@ -2,7 +2,7 @@
 
 **English** · [한국어](README.ko.md) · [Home](../README.md) · **Overview** · [Design](../02-Architecture/README.md) · [Training](../03-Training/README.md) · [Results](../04-Benchmarks/README.md) · [Serving](../05-Serving/README.md)
 
-> These cycle times come from the earlier instrumented build. [See the public RC2 results](../04-Benchmarks/README.md#rc2)
+> The cycle times below come from the December 29 experimental build. [Method and results](../04-Benchmarks/README.md#earlier)
 
 In the single-request, temperature-zero llama-benchy runs, stock Quarter-dome spent 2.840 ms between sampling and the next verification. Generating a draft took 2.495 ms and updating draft KV took 0.189 ms. We wanted to hide this work behind verification by moving the next draft to a PC GPU.
 

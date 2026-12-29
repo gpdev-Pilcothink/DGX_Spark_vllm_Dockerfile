@@ -2,7 +2,7 @@
 
 [English](README.md) · **한국어** · [홈](../README.ko.md) · **개요** · [구조](../02-Architecture/README.ko.md) · [학습](../03-Training/README.ko.md) · [실험 결과](../04-Benchmarks/README.ko.md) · [상세 서빙](../05-Serving/README.ko.md)
 
-> 아래 회차별 시간은 계측을 켠 이전 실험판에서 측정했다. [RC2 공개 이미지 결과](../04-Benchmarks/README.ko.md#rc2)
+> 아래 시간은 12월 29일 최종 실험판에서 측정했다. [측정 조건과 결과](../04-Benchmarks/README.ko.md#earlier)
 
 동시성 1에서 사용자가 기다리는 동안, 순정 DFlash2는 검증을 마친 뒤 다음 초안을 만든다. 12월 29일의 온도 0 llama-benchy에서 다음 검증에 들어가기까지 평균 2.840ms가 들었다. 이 중 초안 생성이 2.495ms, 드래프터 KV 처리가 0.189ms였다. PC에서 미리 준비하면 이 대기 시간을 얼마나 줄일 수 있을지 시험했다.
 

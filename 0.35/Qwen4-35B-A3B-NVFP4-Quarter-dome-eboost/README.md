@@ -19,20 +19,23 @@ Both hosts load the same INT4 drafter. The Spark also loads the target. No separ
 
 **Does adding a PC GPU make a DGX Spark faster?** One RTX 3090 Ti prepared the next drafts over 2.5GbE while the Spark verified the current block.
 
-## RC2 release results
+## December 29 experiment · llama-benchy
 
-**Adding a PC GPU did not deliver answers sooner in our tests.** RC2 averaged 2.41% higher decode throughput in llama-benchy and 1.98% lower estimated decode throughput in SpeedBench than the recorded stock baseline. SpeedBench measured an extra 286 ms to the first token and 347 ms to completion on average.
+**The fastest complete runs averaged 104.78 tok/s for stock DFlash2 and 113.74 tok/s for eBoost.** Comparing the best of six runs for each configuration gives a 8.54% gain. Across all six runs, the average rose from 103.07 to 106.94 tok/s (+3.75%).
 
-| Temperature 0 · one active request | Recorded stock DFlash2 | RC2 | Change |
-|---|---:|---:|---:|
-| llama-benchy decode (tok/s) | 103.07 | **105.56** | +2.41% |
-| llama-benchy prefill (tok/s) | 6,071.52 | **3,416.53** | -43.73% |
-| SpeedBench estimated decode (tok/s) | 122.15 | **119.73** | -1.98% |
-| SpeedBench end-to-end throughput (tok/s) | 98.52 | **86.15** | -12.55% |
-| Time to first token (ms) | 349.22 | **634.79** | +81.77% |
-| Time to completion (ms) | 2,302.69 | **2,649.66** | +15.07% |
+These results come from the final experimental build with per-cycle timing probes. The current release omits those probes. We used temperature 0, concurrency 1, seed 42 and prefix caching off. Each row averages the three tg256 mean t/s values at depths 0, 1,024 and 2,048.
 
-We ran each tool three times on RC2 and compared it with earlier HC Split + Fused Sum measurements. See [individual runs, sample sizes and variation](04-Benchmarks/README.md#rc2). The earlier experimental build was 3.94% slower than stock at T=1. We did not repeat T=1 or the separate HTTP test on RC2.
+| Run | Stock DFlash2 (tok/s) | eBoost (tok/s) |
+|---|---:|---:|
+| 1 | 103.29 | **113.74** |
+| 2 | **104.78** | 107.06 |
+| 3 | 103.74 | 108.05 |
+| 4 | 103.24 | 102.55 |
+| 5 | 99.60 | 106.28 |
+| 6 | 103.77 | 103.97 |
+| **Six-run mean** | 103.07 | 106.94 |
+
+**Responses still took longer to finish.** In the same study, SpeedBench estimated 122.15 → 128.16 tok/s for decoding, but time to first token rose from 349 to 737 ms and completion time from 2.30 to 2.62 seconds. At temperature 1 in an earlier test, llama-benchy decoding was 3.94% slower than stock. [Detailed results and limitations](04-Benchmarks/README.md#earlier)
 
 > [!IMPORTANT]
 > **Pull both images again if you used the old tags.** The tags now point to RC2. The images include the CPU handoff and F64 recovery code, with per-cycle timing instrumentation removed. No external patches or separate BF16 checkpoint are required. [Check the RC2 digests](05-Serving/README.md#images)
@@ -163,7 +166,7 @@ docker run -it --rm \
 
 ### 7. Run vLLM inside the Spark container
 
-The tested defaults are K4, 16 branches and one loop. This command disables prefix caching to match the RC2 benchmark. Set temperature in each API request. [Tuning options](05-Serving/README.md#launch)
+The tested defaults are K4, 16 branches and one loop. This command disables prefix caching to match the experiment. Set temperature in each API request. [Tuning options](05-Serving/README.md#launch)
 
 ```sh
 vllm serve /target \

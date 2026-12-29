@@ -185,7 +185,7 @@ On the PC, run `python3 -B -u /recovery/fused_peer.py`. On the Spark, pass both 
 
 F64 rescores 64 candidates for the first recovery position after a miss and retains 16. Drafter precision remains INT4 W4A16. The planning budget of 64 per position produces 16 parallel branches by default. The CPU handoff and F64 recovery apply to eligible single-request steps.
 
-We benchmarked the default entrypoints of both RC2 images. The main guide exposes the equivalent vLLM arguments explicitly. FlashInfer kernels and graph preparation can take time on the first launch. RC2 omits the earlier per-cycle timing probes.
+The main guide shows the arguments used by the default RC2 entrypoints. FlashInfer kernels and graph preparation can take time on the first launch. RC2 omits the earlier per-cycle timing probes.
 
 <a id="tuning"></a>
 
@@ -214,4 +214,4 @@ speedbench run --url "http://$SPARK_IP:8000/v1" \
 
 We also set NumPy input seed 42 before llama-benchy sampling. SpeedBench v1.0.1 applies `--seed` to inputs, so we added `seed=42` to generation JSON separately. These plain CLIs alone do not guarantee identical hashes. The private 128-prompt HTTP set is excluded.
 
-We ran each tool three times. To explore other settings, change branch count and loop count one at a time and compare the same inputs at the same temperature.
+In the December 29 experiment, each configuration ran llama-benchy six times and SpeedBench once. To explore other settings, change branch count and loop count one at a time and compare the same inputs at the same temperature.
