@@ -8,7 +8,7 @@
 
 ## 드래프터 GPU 지원 범위
 
-Spark는 Linux arm64 GB10 한 대, PC는 Linux x86-64 한 대다. PC는 NVIDIA GPU 한 장을 지정한다. 아래는 이미지가 포함하는 커널 대상이다. 실험용 복구 모듈까지 포함한 전체 실행은 RTX 3090 Ti에서만 확인했다.
+Spark는 Linux arm64 GB10 한 대, PC는 Linux x86-64 한 대다. PC는 NVIDIA GPU 한 장을 지정한다. 아래는 이미지가 포함하는 커널 대상이다. RC2의 전체 서빙과 벤치마크는 RTX 3090 Ti 한 장에서만 확인했다.
 
 | 아키텍처 | SM | 확인 범위 |
 |---|---|---|
@@ -73,14 +73,14 @@ docker pull pilcothink/vllm_pc:qwen4-35b-a3b-eboost-drafter
 
 <a id="images"></a>
 
-### 게시된 리비전과 다이제스트
+### RC2 모델 리비전과 이미지 다이제스트
 
 | 항목 | 고정 식별자 |
 |---|---|
 | [본모델](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-NVFP4-Quarter-dome/tree/54797739d9ef443cbcf073b5d2f61f0f4b75284c) | `54797739d9ef443cbcf073b5d2f61f0f4b75284c` |
 | [INT4 드래프터](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16/tree/ab588d5488ef90f9d4d418526a06592c83b5f8f7) | `ab588d5488ef90f9d4d418526a06592c83b5f8f7` |
-| [Docker Hub · Spark](https://hub.docker.com/r/pilcothink/vllm_spark/tags?name=qwen4-35b-a3b-eboost-verifier) | `sha256:c3b569cab2ed8562e61b50b1fa07360eb4804677e94dd0350fb0af3abd5b5216` |
-| [Docker Hub · PC](https://hub.docker.com/r/pilcothink/vllm_pc/tags?name=qwen4-35b-a3b-eboost-drafter) | `sha256:5bd7a26723d99419cc2d56134219780063b4e29b3f3c2ebd4629238254a422ff` |
+| [Docker Hub · Spark](https://hub.docker.com/r/pilcothink/vllm_spark/tags?name=qwen4-35b-a3b-eboost-verifier) | `sha256:a275337a3f12bee4a9d611dc5f5079de51c292bd0e791290ceddd17631c2b213` |
+| [Docker Hub · PC](https://hub.docker.com/r/pilcothink/vllm_pc/tags?name=qwen4-35b-a3b-eboost-drafter) | `sha256:49f5ff5644c6a37cfdc2aef57ca4fba9920b469ef9581caac2c5dea9a305c105` |
 
 다운로드한 INT4 파일은 두 장비에서 같은 SHA-256이 나와야 한다. 각 장비에서 자신의 이미지에 해당하는 저장소 다이제스트를 위 표와 대조한다.
 
@@ -121,28 +121,30 @@ INDEX="$HOME/AI/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome/model.safetensors.index.j
 test -s "$INDEX" || echo "Missing or empty: $INDEX"
 ```
 
-컨테이너 진입에 사용한 호스트 셸에서 아래 명령으로 이미지의 통신 프로토콜을 확인한다. 양쪽 모두 `12`가 나와야 한다.
+각 장비에서 `VLLM_IMAGE`를 설정한 뒤 컨테이너에 진입하기 전에 아래 명령을 실행하면 프로토콜을 확인할 수 있다. 양쪽 모두 `12`가 나와야 한다.
 
 ```sh
 docker image inspect --format '{{index .Config.Labels "io.pilcothink.eboost.protocol"}}' "$VLLM_IMAGE"
 ```
 
+이전 이미지도 프로토콜 12를 사용했다. RC2 여부는 위의 다이제스트로 확인한다.
+
 <a id="launch"></a>
 
-## 공개 이미지에서 직접 서빙
+## Spark에서 조절할 설정
 
-[메인 가이드 4~8단계](../README.ko.md#pc)에서 PC 워커를 먼저 시작하고 Spark에서 `vllm serve`를 실행한다. 양쪽 이미지의 통신 프로토콜은 12다.
+[메인 가이드 4~8단계](../README.ko.md#pc)를 따라 PC 드래프터를 먼저 실행한 뒤 Spark에서 `vllm serve`를 실행한다. 두 장비에 같은 버전의 이미지를 사용한다. 아래 값은 Spark의 6단계 명령에서 설정하며 연결할 때 PC로 전달된다.
 
-| Spark 설정 | 예시 | 용도 |
-|---|---|---|
-| `QWEN4_PAPASEC_K` | 4 | 검증할 초안 길이. 같은 값을 `num_speculative_tokens`에 전달한다. |
-| `QWEN4_PAPASEC_BRANCHES` | 16 | 검증 도중 준비할 후보 수 |
-| `QWEN4_PAPASEC_LOOPS` | 1 | 중간층 반복 횟수 |
-| `QWEN4_PAPASEC_BONUS` | 1 | 전체 채택 뒤 보너스 토큰 후보 허용 |
-| `QWEN4_PAPASEC_POLICY` | `dynamic` | 후보를 확률에 따라 배분 |
-| `QWEN4_PAPASEC_RECOVERY` | `full` | 미적중 시 전체 중간값으로 복구 |
+| 환경변수 | 기본값 | 코드 허용 범위 | 역할 |
+|---|---|---|---|
+| `QWEN4_PAPASEC_K` | 4 | 1~7 | 검증할 토큰 수. 서빙 명령이 같은 값을 `num_speculative_tokens`에 전달한다. |
+| `QWEN4_PAPASEC_BRANCHES` | 16 | 1~15×K | 동시에 준비할 분기 수. K4의 상한은 60개다. |
+| `QWEN4_PAPASEC_LOOPS` | 1 | 1~3 | 병렬 드래프트의 중간층 반복 횟수 |
+| `QWEN4_PAPASEC_BONUS` | 1 | 0 또는 1 | 전체 채택 후 보너스 토큰도 시작점 후보로 허용 |
+| `QWEN4_PAPASEC_POLICY` | `dynamic` | `dynamic`, `uniform` | 후보를 확률에 따라 배분하거나 균등 배분 |
+| `QWEN4_PAPASEC_RECOVERY` | `full` | `full`만 지원 | 미적중 시 확정 문맥의 전체 중간값 사용 |
 
-이미지 기본값은 K5·후보 20개·Loop 3이다. 예시의 세 값은 Spark의 컨테이너 진입 명령에서 변경한다. PC는 연결할 때 Spark에서 설정을 받는다. 기본 예시는 `ready_scheduler.ReadyScheduler`와 `ready_worker.ReadyWorker`를 사용하고 프리픽스 캐시를 켠다.
+**검증한 조합은 K4·16분기·Loop 1, 보너스 ON, 동적 배분, NCCL이다.** 표의 범위는 입력 검사 기준이다. GPU 메모리와 CUDA Graph 제약으로 모든 조합의 실행을 보장할 수 없다. K를 바꿀 때는 분기 수 상한도 확인한다. 프리픽스 캐시가 필요하면 7단계의 `--no-enable-prefix-caching`을 `--enable-prefix-caching`으로 바꾼다. 벤치마크에서는 캐시를 껐다.
 
 <a id="verify"></a>
 
@@ -167,168 +169,23 @@ docker logs --tail 80 eboost-drafter
 
 <a id="reproduction"></a>
 
-## 최종 실측에 사용한 추가 파일
-
-**아래 명령은 실험용 추가 파일 보유자용이다.** 공개 이미지와 모델은 내려받을 수 있다. 이 문서에는 CPU 대기 개선과 F64 복구를 위한 별도 파일이 포함되어 있지 않다. 실험을 재현할 때는 위의 기본 실행 대신 두 장비에서 다음 순서로 실행한다.
-
-```text
-$HOME/AI/
-├── Model/
-│   ├── Qwen4-35B-A3B-NVFP4-Quarter-dome/       (Spark)
-│   └── Qwen4-35B-A3B-PaPaSpec-INT4-W4A16/     (Spark + PC)
-└── eboost-runtime/
-    ├── spark/                                 (Spark)
-    │   ├── opt_worker.py
-    │   ├── cycle_probe.py
-    │   ├── qd_profile.py
-    │   └── notify_pair.so
-    └── pc/                                    (PC)
-        ├── decode_experiments.py
-        ├── fused_peer.py
-        ├── extended.py
-        ├── extended_worker.py
-        ├── conditional.py
-        └── conv_recovery.py
-```
-
-`notify_pair.so`는 Spark용 Linux arm64 콜백 라이브러리다. 배포 시 동일한 `notify_pair.c`에서 빌드한 파일을 사용한다. PC의 `decode_experiments.py`는 이미지 안의 네 모듈을 해시로 확인한다. 이미지와 추가 파일을 다른 버전과 섞지 않는다.
-
-**PC를 먼저 실행하고 Spark를 연결한다.** 두 장비에서 `ip -br -4 addr`로 IPv4 주소와 인터페이스 이름을 확인한다. 아래 두 명령의 `SPARK_IP`와 `PC_IP`에는 같은 주소 쌍을 넣고, `NIC`에는 각 장비에서 상대 장비와 통신하는 인터페이스 이름을 넣는다. PC의 `GPU=0`은 첫 번째 GPU 한 장을 사용한다.
-
 <a id="pc"></a>
 
-앞의 1~3단계를 마친 뒤 아래 4~8단계를 실행한다.
+## RC2 실행 확인
 
-### 4. Linux PC에서 드래프터 컨테이너 진입
+PC에서는 `python3 -B -u /recovery/fused_peer.py`를 실행한다. Spark의 `vllm serve`에는 `--scheduler-cls ready_scheduler.ReadyScheduler`와 `--worker-cls opt_worker.Optimized`를 함께 지정한다. 이전 가이드에서 사용하던 실험용 폴더를 마운트하면 내장 파일을 가릴 수 있다. 모델과 FlashInfer 캐시만 연결한다.
 
-```sh
-SPARK_IP="<SPARK_IPV4>"
-PC_IP="<PC_IPV4>"
-NIC="<PC_INTERFACE>"
-GPU=0
-HOST_AI_DIR="$HOME/AI"
-VLLM_IMAGE="pilcothink/vllm_pc:qwen4-35b-a3b-eboost-drafter"
-RT="$HOST_AI_DIR/eboost-runtime"
+| 위치 | 로그 | 확인할 내용 |
+|---|---|---|
+| PC | `READY` | Spark 연결 대기 |
+| PC | `PROFILE_READY` | K4, 16분기, Loop 1 |
+| 양쪽 | `PP_NCCL_READY` | NCCL 연결 완료 |
+| Spark | `EBOOST_HANDOFF` | CPU 대기 개선 기능 초기화 |
+| PC | `RECOVERY_TRIAL` | `mode=fused`, `recovery=F64`, `planning=64` |
 
-job=$(mktemp -d) &&
-  printf '%s\n' '{"mode":"fused","recovery":"F64","planning":64}' > "$job/trial" &&
-docker run -it --rm \
-  --pull=never \
-  --name eboost-drafter \
-  --gpus "device=$GPU" \
-  --network host \
-  --shm-size 2g \
-  --ulimit memlock=-1 \
-  -e PP_VERIFIER_IP="$SPARK_IP" \
-  -e PP_DRAFTER_IP="$PC_IP" \
-  -e PP_DRAFT_PORT=29578 \
-  -e NCCL_SOCKET_IFNAME="=$NIC" \
-  -e NCCL_SOCKET_FAMILY=AF_INET \
-  -e NCCL_IB_DISABLE=1 \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
-  -e PP_PROFILE=overlap \
-  -e PYTHONPATH=/opt/pp:/verified:/recovery:/trialdata \
-  -v "$RT/pc:/recovery:ro" \
-  -v "$job:/job:ro" \
-  -v "$RT/pc/decode_experiments.py:/verified/decode_experiments.py:ro" \
-  --entrypoint /bin/sh \
-  "$VLLM_IMAGE"
-```
+F64는 미적중 후 첫 위치에서 후보 64개를 다시 평가해 16개로 좁히는 복구 방식이다. 실제 드래프터 정밀도는 INT4 W4A16이다. 계획 후보 64개 중 실제로 준비하는 분기는 기본 16개다. CPU 대기 개선과 F64 복구는 단일 요청의 해당 경로에 적용된다.
 
-### 5. PC 컨테이너 안에서 드래프터 실행
-
-```sh
-python3 -B -u /recovery/fused_peer.py
-```
-
-`READY`가 뜨면 **이 터미널을 열어 둔 채** Spark로 이동한다. 여기서 `Ctrl+C`를 누르면 드래프터가 중지된다.
-
-### 6. DGX Spark에서 검증기 컨테이너 진입
-
-```sh
-SPARK_IP="<SPARK_IPV4>"
-PC_IP="<PC_IPV4>"
-NIC="<SPARK_INTERFACE>"
-HOST_AI_DIR="$HOME/AI"
-VLLM_IMAGE="pilcothink/vllm_spark:qwen4-35b-a3b-eboost-verifier"
-RT="$HOST_AI_DIR/eboost-runtime"
-
-mkdir -p "$HOST_AI_DIR/flashinfer-cache"
-logs=$(mktemp -d) &&
-  echo "Log directory $logs" &&
-docker run -it --rm \
-  --pull=never \
-  --name eboost-verifier \
-  --gpus all \
-  --network host \
-  --ipc=host \
-  --ulimit memlock=-1 \
-  --ulimit stack=67108864 \
-  -e PP_VERIFIER_IP="$SPARK_IP" \
-  -e PP_DRAFTER_IP="$PC_IP" \
-  -e PP_DRAFT_PORT=29578 \
-  -e NCCL_SOCKET_IFNAME="=$NIC" \
-  -e NCCL_SOCKET_FAMILY=AF_INET \
-  -e NCCL_IB_DISABLE=1 \
-  -e QWEN4_PAPASEC_K=4 \
-  -e QWEN4_PAPASEC_BRANCHES=16 \
-  -e QWEN4_PAPASEC_LOOPS=1 \
-  -e QWEN4_PAPASEC_BONUS=1 \
-  -e QWEN4_PAPASEC_POLICY=dynamic \
-  -e QWEN4_PAPASEC_RECOVERY=full \
-  -e QWEN4_PAPASEC_CHECKPOINT=/draft/quantization.json \
-  -e PP_DEFAULT_MODE=int4-nccl \
-  -e VLLM_USE_RUST_FRONTEND=0 \
-  -e QWEN4_B12X_QSA=1 \
-  -e B12X_W4A16_A4_PREFILL_FUSED_SUM=1 \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome:/target:ro" \
-  -v "$HOST_AI_DIR/flashinfer-cache:/root/.cache/flashinfer" \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
-  -e PYTHONPATH=/opt/nextmix:/diag \
-  -v "$RT/spark:/diag:ro" \
-  -v "$logs:/diagdata" \
-  --entrypoint /bin/sh \
-  "$VLLM_IMAGE"
-```
-
-### 7. Spark 컨테이너 안에서 vLLM 실행
-
-```sh
-vllm serve /target \
-  --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
-  --host 0.0.0.0 \
-  --port 8000 \
-  --tensor-parallel-size 1 \
-  --trust-remote-code \
-  --load-format safetensors \
-  --dtype bfloat16 \
-  --quantization modelopt_mixed \
-  --linear-backend b12x \
-  --moe-backend b12x \
-  --engram-config '{"cpu_offload":false,"disk_offload":false}' \
-  --gpu-memory-utilization 0.85 \
-  --kv-cache-memory-bytes 30000000000 \
-  --kv-cache-dtype nvfp4 \
-  --attention-config.indexer_kv_dtype fp8 \
-  --no-enable-prefix-caching \
-  --enable-chunked-prefill \
-  --max-model-len 1048576 \
-  --max-num-seqs 25 \
-  --max-num-batched-tokens 4096 \
-  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,25]}' \
-  --reasoning-parser qwen4 \
-  --tool-call-parser qwen4 \
-  --enable-auto-tool-choice \
-  --scheduler-cls ready_scheduler.ReadyScheduler \
-  --worker-cls opt_worker.Optimized \
-  --speculative-config '{"method":"dflash","model":"/draft","num_speculative_tokens":'"$QWEN4_PAPASEC_K"',"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
-```
-
-### 8. 연결 확인 및 추론 테스트
-
-Spark의 별도 터미널에서 [상태 확인과 온도 0 요청](#verify)을 실행한다.
-
-Spark 명령은 `opt_worker.Optimized`를 사용하고 프리픽스 캐시를 끈다. PC에서 요청 처리 후 `RECOVERY_TRIAL`의 `mode=fused`, `recovery=F64`, `planning=64`를 확인한다. 실측은 미리 준비한 FlashInfer 캐시를 사용했고 XQA가 선택됐다. 검증기와 드래프터의 그래프는 각각 13개였다.
+RC2 실측은 두 이미지의 기본 진입점으로 실행했다. 메인 가이드는 같은 설정을 직접 지정한다. Spark 실행기가 사용하는 vLLM 인자를 명시했으며 최초 실행 시 FlashInfer 커널 및 그래프 준비에 시간이 걸릴 수 있다. RC2에는 이전 실험의 회차별 시간 기록 기능이 없다.
 
 <a id="tuning"></a>
 
@@ -357,4 +214,4 @@ speedbench run --url "http://$SPARK_IP:8000/v1" \
 
 실측에서는 llama-benchy 호출 전에 NumPy 입력 시드도 42로 지정했고, SpeedBench v1.0.1은 `--seed`가 입력에만 적용돼 생성 JSON에 `seed=42`를 별도로 넣었다. 위 CLI만으로 요청 해시까지 동일하다고 보장할 수 없다. 사설 개발 데이터 128문항은 이 문서에 포함하지 않는다.
 
-이번 표를 재현할 때는 4/16/1을 유지한다. 다른 실험에서는 K를 유지한 채 후보 수를 먼저 바꾸고, 이후 Loop만 바꿔 본다. 검증 횟수와 적중·미적중 회차 시간을 함께 기록한다. 실험용 추가 모듈에서 다른 조합의 정상 동작이나 속도 향상은 검증하지 않았다.
+두 도구를 각각 3회 실행했다. 기본 조합에서 분기 수와 Loop를 한 번에 하나씩 바꿔 보고 같은 입력과 온도로 비교한다.

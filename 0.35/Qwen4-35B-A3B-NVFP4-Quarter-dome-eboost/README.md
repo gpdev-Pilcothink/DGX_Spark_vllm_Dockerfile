@@ -19,28 +19,23 @@ Both hosts load the same INT4 drafter. The Spark also loads the target. No separ
 
 **Does adding a PC GPU make a DGX Spark faster?** One RTX 3090 Ti prepared the next drafts over 2.5GbE while the Spark verified the current block.
 
-**Decoding sped up at T=0 and failed to improve at T=1.** With one active request, all three benchmarks reported higher mean decode rates at T=0, gaining 2.16–4.92% over stock DFlash2. At T=1, llama-benchy measured a 3.94% drop.
+## RC2 release results
 
-**We missed our goal of delivering answers sooner.** Even at T=0, SpeedBench mean time to first token rose from 349 to 737 ms and mean completion time rose from 2.30 to 2.62 seconds.
+**Adding a PC GPU did not deliver answers sooner in our tests.** RC2 averaged 2.41% higher decode throughput in llama-benchy and 1.98% lower estimated decode throughput in SpeedBench than the recorded stock baseline. SpeedBench measured an extra 286 ms to the first token and 347 ms to completion on average.
 
-## Two remaining priorities
-
-1. **Reduce prefill and initial context transfer time.** Mean llama-benchy prefill throughput at T=0 fell 39.73%, from 6,071.52 to 3,659.42 tok/s.
-2. **Restore draft token acceptance at T=1 to the stock DFlash2 level.** Stock reached 40.85% and eBoost reached 37.18%. The T=0 llama-benchy rates were close at 41.60% and 41.97%, respectively. [Acceptance and verification counts](04-Benchmarks/README.md#acceptance)
-
-## Decode results
-
-| Test · concurrency 1 | Stock DFlash2 | eBoost | Change |
+| Temperature 0 · one active request | Recorded stock DFlash2 | RC2 | Change |
 |---|---:|---:|---:|
-| llama-benchy · T=0 · tg256 | 103.07 | 106.94 | +3.75% |
-| HTTP · T=0 · 128 prompts | 129.26 | 132.06 | +2.16% |
-| SpeedBench · T=0 · estimated decode | 122.15 | 128.16 | +4.92% |
-| llama-benchy · T=1 · earlier run | 99.62 | 95.70 | −3.94% |
+| llama-benchy decode (tok/s) | 103.07 | **105.56** | +2.41% |
+| llama-benchy prefill (tok/s) | 6,071.52 | **3,416.53** | -43.73% |
+| SpeedBench estimated decode (tok/s) | 122.15 | **119.73** | -1.98% |
+| SpeedBench end-to-end throughput (tok/s) | 98.52 | **86.15** | -12.55% |
+| Time to first token (ms) | 349.22 | **634.79** | +81.77% |
+| Time to completion (ms) | 2,302.69 | **2,649.66** | +15.07% |
 
-All rates are in tok/s. Compare within rows. The earlier 17.73% gain used sequential BF16 C11000 as the reference. The control here uses the original Quarter-dome NVFP4 DFlash2 on HC Split + Fused Sum.
+We ran each tool three times on RC2 and compared it with earlier HC Split + Fused Sum measurements. See [individual runs, sample sizes and variation](04-Benchmarks/README.md#rc2). The earlier experimental build was 3.94% slower than stock at T=1. We did not repeat T=1 or the separate HTTP test on RC2.
 
 > [!IMPORTANT]
-> The quick start runs `vllm serve` directly with prefix caching enabled. The reported benchmarks also used extra CPU scheduling and F64 recovery modules with prefix caching disabled. These results do not describe the image-only configuration. [Extra files for the measured configuration](05-Serving/README.md#reproduction)
+> **Pull both images again if you used the old tags.** The tags now point to RC2. The images include the CPU handoff and F64 recovery code, with per-cycle timing instrumentation removed. No external patches or separate BF16 checkpoint are required. [Check the RC2 digests](05-Serving/README.md#images)
 
 <a id="setup"></a>
 
@@ -109,6 +104,7 @@ docker run -it --rm \
   -e NCCL_SOCKET_IFNAME="=$NIC" \
   -e NCCL_SOCKET_FAMILY=AF_INET \
   -e NCCL_IB_DISABLE=1 \
+  -e PP_PROFILE=overlap \
   -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
   --entrypoint /bin/sh \
   "$VLLM_IMAGE"
@@ -117,7 +113,7 @@ docker run -it --rm \
 ### 5. Run the drafter inside the PC container
 
 ```sh
-python3 -B -u /opt/pp/worker.py
+python3 -B -u /recovery/fused_peer.py
 ```
 
 When `READY` appears, **leave this terminal open** and switch to the Spark. Pressing `Ctrl+C` here stops the drafter.
@@ -167,7 +163,7 @@ docker run -it --rm \
 
 ### 7. Run vLLM inside the Spark container
 
-This uses K4, 16 branches and one loop from step 6. Set temperature in the API request.
+The tested defaults are K4, 16 branches and one loop. This command disables prefix caching to match the RC2 benchmark. Set temperature in each API request. [Tuning options](05-Serving/README.md#launch)
 
 ```sh
 vllm serve /target \
@@ -186,7 +182,7 @@ vllm serve /target \
   --kv-cache-memory-bytes 30000000000 \
   --kv-cache-dtype nvfp4 \
   --attention-config.indexer_kv_dtype fp8 \
-  --enable-prefix-caching \
+  --no-enable-prefix-caching \
   --enable-chunked-prefill \
   --max-model-len 1048576 \
   --max-num-seqs 25 \
@@ -196,13 +192,13 @@ vllm serve /target \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
   --scheduler-cls ready_scheduler.ReadyScheduler \
-  --worker-cls ready_worker.ReadyWorker \
+  --worker-cls opt_worker.Optimized \
   --speculative-config '{"method":"dflash","model":"/draft","num_speculative_tokens":'"$QWEN4_PAPASEC_K"',"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ### 8. Check the connection and send a request
 
-Leave both terminals running. When the API is ready, run the following in another Spark terminal. Check the PC log for `CONNECT` and `PROFILE_READY`, and confirm that the API returns a response.
+Leave both terminals running. When the API is ready, run the following in another Spark terminal. Check the API response and the [RC2 startup messages on both hosts](05-Serving/README.md#reproduction).
 
 ```sh
 curl -fsS http://127.0.0.1:8000/health

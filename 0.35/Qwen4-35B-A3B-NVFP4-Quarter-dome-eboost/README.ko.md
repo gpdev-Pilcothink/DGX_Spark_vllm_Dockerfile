@@ -19,28 +19,23 @@
 
 **DGX Spark에 다른 PC의 GPU 한 장을 보태면 빨라질까?** Spark가 현재 초안을 검증하는 동안 2.5GbE로 연결한 RTX 3090 Ti가 다음 초안을 만들었다.
 
-**T=0에서는 디코딩이 빨라졌고, T=1에서는 디코딩 가속에 실패했다.** 동시성 1에서 T=0으로 측정한 세 도구의 평균 디코딩 속도는 순정 DFlash2보다 2.16~4.92% 높았다. T=1의 llama-benchy에서는 3.94% 낮았다.
+## 공개 버전 RC2의 결과
 
-**답변을 더 빨리 받겠다는 목표는 달성하지 못했다.** T=0에서도 SpeedBench 첫 토큰 대기는 349ms에서 737ms로, 평균 응답 완료 시간은 2.30초에서 2.62초로 늘었다.
+**테스트한 환경에서 GPU 한 장을 추가해도 답변을 더 빨리 받지 못했다.** llama-benchy의 디코딩 평균은 순정 기록보다 2.41% 높았지만, SpeedBench의 디코딩 추정치는 1.98% 낮았다. SpeedBench에서 첫 토큰을 기다리는 시간은 평균 286ms, 응답이 끝날 때까지 걸린 시간은 347ms 늘었다.
 
-## 남은 두 과제
-
-1. **프리필과 초기 문맥 전달 시간을 줄인다.** T=0에서 llama-benchy 평균 프리필은 6,071.52 → 3,659.42 tok/s로 39.73% 하락했다.
-2. **T=1에서 초안 토큰 채택률을 순정 DFlash2 수준으로 회복한다.** 순정 40.85%에 비해 eBoost는 37.18%였다. T=0의 llama-benchy에서는 각각 41.60%, 41.97%로 비슷했다. [채택률과 검증 횟수 비교](04-Benchmarks/README.ko.md#acceptance)
-
-## 디코딩 결과
-
-| 측정 · 동시성 1 | 순정 DFlash2 | eBoost | 변화 |
+| 온도 0 · 동시 요청 1개 | 순정 DFlash2 기록 | RC2 | 순정 대비 |
 |---|---:|---:|---:|
-| llama-benchy · T=0 · tg256 | 103.07 | 106.94 | +3.75% |
-| HTTP · T=0 · 128 문항 | 129.26 | 132.06 | +2.16% |
-| SpeedBench · T=0 · 추정 디코딩 | 122.15 | 128.16 | +4.92% |
-| llama-benchy · T=1 · 이전 측정 | 99.62 | 95.70 | −3.94% |
+| llama-benchy 디코딩 (tok/s) | 103.07 | **105.56** | +2.41% |
+| llama-benchy 프리필 (tok/s) | 6,071.52 | **3,416.53** | -43.73% |
+| SpeedBench 디코딩 추정 (tok/s) | 122.15 | **119.73** | -1.98% |
+| SpeedBench 전체 처리량 (tok/s) | 98.52 | **86.15** | -12.55% |
+| 첫 토큰 대기 (ms) | 349.22 | **634.79** | +81.77% |
+| 응답 완료 (ms) | 2,302.69 | **2,649.66** | +15.07% |
 
-단위는 tok/s다. 같은 행 안에서 비교한다. 초기의 17.73% 개선은 자체 드래프터의 BF16 순차 실행을 기준으로 계산한 값이다. 이 표의 대조군은 HC Split + Fused Sum에서 실행한 원래 Quarter-dome NVFP4 DFlash2다.
+RC2로 두 도구를 각각 3회 실행했다. 순정 열은 이전 HC Split + Fused Sum 측정값이다. [회차별 결과와 측정 조건](04-Benchmarks/README.ko.md#rc2)에서 편차와 표본 수를 확인할 수 있다. 이전 실험판의 T=1 디코딩은 순정보다 3.94% 낮았다. RC2의 T=1과 별도 HTTP 실험은 재측정하지 않았다.
 
 > [!IMPORTANT]
-> 아래 예시는 공개 이미지에서 `vllm serve`를 직접 실행하고 프리픽스 캐시를 켠다. 위 실측에는 별도 CPU 대기 개선 파일과 F64 복구 모듈을 추가하고 프리픽스 캐시를 껐다. 공개 이미지 두 개만으로 실행한 수치와 구분한다. [실측에 필요한 추가 파일](05-Serving/README.ko.md#reproduction)
+> **기존 사용자도 두 장비에서 이미지를 다시 받아야 한다.** 같은 태그를 RC2로 갱신했다. CPU 대기 개선과 F64 복구 코드를 두 이미지에 포함했고 회차별 시간 계측을 제거했다. 외부 패치나 별도 BF16 가중치가 필요 없다. [RC2 다이제스트 확인](05-Serving/README.ko.md#images)
 
 <a id="setup"></a>
 
@@ -109,6 +104,7 @@ docker run -it --rm \
   -e NCCL_SOCKET_IFNAME="=$NIC" \
   -e NCCL_SOCKET_FAMILY=AF_INET \
   -e NCCL_IB_DISABLE=1 \
+  -e PP_PROFILE=overlap \
   -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
   --entrypoint /bin/sh \
   "$VLLM_IMAGE"
@@ -117,7 +113,7 @@ docker run -it --rm \
 ### 5. PC 컨테이너 안에서 드래프터 실행
 
 ```sh
-python3 -B -u /opt/pp/worker.py
+python3 -B -u /recovery/fused_peer.py
 ```
 
 `READY`가 뜨면 **이 터미널을 열어 둔 채** Spark로 이동한다. 여기서 `Ctrl+C`를 누르면 드래프터가 중지된다.
@@ -167,7 +163,7 @@ docker run -it --rm \
 
 ### 7. Spark 컨테이너 안에서 vLLM 실행
 
-6단계에서 지정한 K4·후보 16개·Loop 1을 사용한다. 온도는 API 요청에서 지정한다.
+권장 기본값은 K4·후보 16개·Loop 1이다. 아래 명령은 RC2 벤치마크와 같이 프리픽스 캐시를 끈다. 온도는 API 요청에서 지정한다. [조절 가능한 옵션](05-Serving/README.ko.md#launch)
 
 ```sh
 vllm serve /target \
@@ -186,7 +182,7 @@ vllm serve /target \
   --kv-cache-memory-bytes 30000000000 \
   --kv-cache-dtype nvfp4 \
   --attention-config.indexer_kv_dtype fp8 \
-  --enable-prefix-caching \
+  --no-enable-prefix-caching \
   --enable-chunked-prefill \
   --max-model-len 1048576 \
   --max-num-seqs 25 \
@@ -196,13 +192,13 @@ vllm serve /target \
   --tool-call-parser qwen4 \
   --enable-auto-tool-choice \
   --scheduler-cls ready_scheduler.ReadyScheduler \
-  --worker-cls ready_worker.ReadyWorker \
+  --worker-cls opt_worker.Optimized \
   --speculative-config '{"method":"dflash","model":"/draft","num_speculative_tokens":'"$QWEN4_PAPASEC_K"',"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
 ```
 
 ### 8. 연결 확인 및 추론 테스트
 
-PC와 Spark의 실행 터미널은 열어 둔다. Spark에서 새 터미널을 열고 API가 준비되면 아래 명령을 실행한다. PC 로그에 `CONNECT`와 `PROFILE_READY`가 찍히고 API가 답변을 반환하는지 확인한다.
+PC와 Spark의 실행 터미널은 열어 둔다. Spark에서 새 터미널을 열고 API가 준비되면 아래 명령을 실행한다. API 응답과 두 장비의 [RC2 시작 로그](05-Serving/README.ko.md#reproduction)를 확인한다.
 
 ```sh
 curl -fsS http://127.0.0.1:8000/health

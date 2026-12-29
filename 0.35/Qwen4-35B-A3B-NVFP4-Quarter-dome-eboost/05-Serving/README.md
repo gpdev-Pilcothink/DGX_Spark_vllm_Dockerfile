@@ -8,7 +8,7 @@
 
 ## PC GPU coverage
 
-Use one Linux arm64 GB10 Spark and one Linux x86-64 PC with one selected NVIDIA GPU. The table lists kernel targets. End-to-end execution with the extra recovery modules was verified only on the RTX 3090 Ti.
+Use one Linux arm64 GB10 Spark and one Linux x86-64 PC with one selected NVIDIA GPU. The table lists kernel targets. We verified end-to-end RC2 serving and benchmarks on a single RTX 3090 Ti.
 
 | Architecture | SM | Evidence |
 |---|---|---|
@@ -73,14 +73,14 @@ docker pull pilcothink/vllm_pc:qwen4-35b-a3b-eboost-drafter
 
 <a id="images"></a>
 
-### Published revisions and digests
+### RC2 model revisions and image digests
 
 | Artifact | Pinned identifier |
 |---|---|
 | [Target](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-NVFP4-Quarter-dome/tree/54797739d9ef443cbcf073b5d2f61f0f4b75284c) | `54797739d9ef443cbcf073b5d2f61f0f4b75284c` |
 | [INT4 drafter](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16/tree/ab588d5488ef90f9d4d418526a06592c83b5f8f7) | `ab588d5488ef90f9d4d418526a06592c83b5f8f7` |
-| [Docker Hub · Spark](https://hub.docker.com/r/pilcothink/vllm_spark/tags?name=qwen4-35b-a3b-eboost-verifier) | `sha256:c3b569cab2ed8562e61b50b1fa07360eb4804677e94dd0350fb0af3abd5b5216` |
-| [Docker Hub · PC](https://hub.docker.com/r/pilcothink/vllm_pc/tags?name=qwen4-35b-a3b-eboost-drafter) | `sha256:5bd7a26723d99419cc2d56134219780063b4e29b3f3c2ebd4629238254a422ff` |
+| [Docker Hub · Spark](https://hub.docker.com/r/pilcothink/vllm_spark/tags?name=qwen4-35b-a3b-eboost-verifier) | `sha256:a275337a3f12bee4a9d611dc5f5079de51c292bd0e791290ceddd17631c2b213` |
+| [Docker Hub · PC](https://hub.docker.com/r/pilcothink/vllm_pc/tags?name=qwen4-35b-a3b-eboost-drafter) | `sha256:49f5ff5644c6a37cfdc2aef57ca4fba9920b469ef9581caac2c5dea9a305c105` |
 
 Check the INT4 SHA-256 on both hosts. Compare the registry digest of the image on each host against the corresponding row above.
 
@@ -121,28 +121,30 @@ INDEX="$HOME/AI/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome/model.safetensors.index.j
 test -s "$INDEX" || echo "Missing or empty: $INDEX"
 ```
 
-In the host shell where you set `VLLM_IMAGE`, check the communication protocol. Both images should report `12`.
+After setting `VLLM_IMAGE` on each host, run this check before entering the container. Both images should report protocol `12`.
 
 ```sh
 docker image inspect --format '{{index .Config.Labels "io.pilcothink.eboost.protocol"}}' "$VLLM_IMAGE"
 ```
 
+The previous images also used protocol 12. Use the digests above to identify RC2.
+
 <a id="launch"></a>
 
-## Serve directly with the public images
+## Spark settings
 
-Follow [steps 4–8 in the main guide](../README.md#pc). Start the PC worker first, then run `vllm serve` on the Spark. Both images use protocol 12.
+Follow [steps 4–8 in the main guide](../README.md#pc). Start the PC drafter first and run `vllm serve` on the Spark. Use the matching RC2 images. The Spark passes the following settings from step 6 to the PC at connection time.
 
-| Spark setting | Example | Purpose |
-|---|---|---|
-| `QWEN4_PAPASEC_K` | 4 | Draft length. The same value sets `num_speculative_tokens`. |
-| `QWEN4_PAPASEC_BRANCHES` | 16 | Number of candidates prepared during verification |
-| `QWEN4_PAPASEC_LOOPS` | 1 | Number of middle-layer passes |
-| `QWEN4_PAPASEC_BONUS` | 1 | Allow bonus-token candidates after full acceptance |
-| `QWEN4_PAPASEC_POLICY` | `dynamic` | Allocate candidates by probability |
-| `QWEN4_PAPASEC_RECOVERY` | `full` | Recover with all hidden states after a miss |
+| Variable | Default | Accepted values | Purpose |
+|---|---|---|---|
+| `QWEN4_PAPASEC_K` | 4 | 1–7 | Draft length. The serving command passes the same value to `num_speculative_tokens`. |
+| `QWEN4_PAPASEC_BRANCHES` | 16 | 1–15 × K | Parallel branches. K4 allows up to 60. |
+| `QWEN4_PAPASEC_LOOPS` | 1 | 1–3 | Middle-layer passes during parallel drafting |
+| `QWEN4_PAPASEC_BONUS` | 1 | 0 or 1 | Allow bonus-token candidates after full acceptance |
+| `QWEN4_PAPASEC_POLICY` | `dynamic` | `dynamic`, `uniform` | Allocate branches by probability or evenly |
+| `QWEN4_PAPASEC_RECOVERY` | `full` | `full` only | Use all committed context features on a miss |
 
-The image defaults to K5, 20 branches and three loops. Change these values in the Spark container command. The PC receives the settings when the Spark connects. The public example uses `ready_scheduler.ReadyScheduler` and `ready_worker.ReadyWorker` with prefix caching enabled.
+**We tested K4, 16 branches, one loop, bonus enabled, dynamic allocation and NCCL.** The table gives input validation limits. VRAM and CUDA Graph constraints can restrict which combinations run. Check the branch limit when changing K. To enable prefix caching, replace `--no-enable-prefix-caching` with `--enable-prefix-caching` in step 7. Benchmarks used caching off.
 
 <a id="verify"></a>
 
@@ -167,168 +169,23 @@ docker logs --tail 80 eboost-drafter
 
 <a id="reproduction"></a>
 
-## Extra files used in the final benchmark
-
-**The following steps require the additional experimental files.** The models and Docker images are public. The CPU scheduling and F64 recovery files are not included with this guide. To reproduce the experiment with those files, use the following launch sequence instead of the quick start.
-
-```text
-$HOME/AI/
-├── Model/
-│   ├── Qwen4-35B-A3B-NVFP4-Quarter-dome/       (Spark)
-│   └── Qwen4-35B-A3B-PaPaSpec-INT4-W4A16/     (Spark + PC)
-└── eboost-runtime/
-    ├── spark/                                 (Spark)
-    │   ├── opt_worker.py
-    │   ├── cycle_probe.py
-    │   ├── qd_profile.py
-    │   └── notify_pair.so
-    └── pc/                                    (PC)
-        ├── decode_experiments.py
-        ├── fused_peer.py
-        ├── extended.py
-        ├── extended_worker.py
-        ├── conditional.py
-        └── conv_recovery.py
-```
-
-`notify_pair.so` is a Linux arm64 callback library for the Spark. It must be built from the matching `notify_pair.c`. The PC module `decode_experiments.py` verifies four in-image modules by hash. Use the matching files and images together.
-
-**Start the PC first, then connect the Spark.** Run `ip -br -4 addr` on each host. Replace the placeholders with the same pair of IPv4 addresses on both hosts. Set `NIC` to the local interface that reaches the other host. On the PC, `GPU=0` selects the first GPU.
-
 <a id="pc"></a>
 
-Complete steps 1–3 above, then follow steps 4–8 below.
+## Confirm RC2 is running
 
-### 4. Open the drafter container on the Linux PC
+On the PC, run `python3 -B -u /recovery/fused_peer.py`. On the Spark, pass both `--scheduler-cls ready_scheduler.ReadyScheduler` and `--worker-cls opt_worker.Optimized` to `vllm serve`. Mount only the model directories and FlashInfer cache. Old experimental mounts can hide the packaged files.
 
-```sh
-SPARK_IP="<SPARK_IPV4>"
-PC_IP="<PC_IPV4>"
-NIC="<PC_INTERFACE>"
-GPU=0
-HOST_AI_DIR="$HOME/AI"
-VLLM_IMAGE="pilcothink/vllm_pc:qwen4-35b-a3b-eboost-drafter"
-RT="$HOST_AI_DIR/eboost-runtime"
+| Host | Log entry | What to check |
+|---|---|---|
+| PC | `READY` | Listening for the Spark |
+| PC | `PROFILE_READY` | K4, 16 branches, one loop |
+| Both | `PP_NCCL_READY` | NCCL connected |
+| Spark | `EBOOST_HANDOFF` | CPU handoff initialized |
+| PC | `RECOVERY_TRIAL` | `mode=fused`, `recovery=F64`, `planning=64` |
 
-job=$(mktemp -d) &&
-  printf '%s\n' '{"mode":"fused","recovery":"F64","planning":64}' > "$job/trial" &&
-docker run -it --rm \
-  --pull=never \
-  --name eboost-drafter \
-  --gpus "device=$GPU" \
-  --network host \
-  --shm-size 2g \
-  --ulimit memlock=-1 \
-  -e PP_VERIFIER_IP="$SPARK_IP" \
-  -e PP_DRAFTER_IP="$PC_IP" \
-  -e PP_DRAFT_PORT=29578 \
-  -e NCCL_SOCKET_IFNAME="=$NIC" \
-  -e NCCL_SOCKET_FAMILY=AF_INET \
-  -e NCCL_IB_DISABLE=1 \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
-  -e PP_PROFILE=overlap \
-  -e PYTHONPATH=/opt/pp:/verified:/recovery:/trialdata \
-  -v "$RT/pc:/recovery:ro" \
-  -v "$job:/job:ro" \
-  -v "$RT/pc/decode_experiments.py:/verified/decode_experiments.py:ro" \
-  --entrypoint /bin/sh \
-  "$VLLM_IMAGE"
-```
+F64 rescores 64 candidates for the first recovery position after a miss and retains 16. Drafter precision remains INT4 W4A16. The planning budget of 64 per position produces 16 parallel branches by default. The CPU handoff and F64 recovery apply to eligible single-request steps.
 
-### 5. Run the drafter inside the PC container
-
-```sh
-python3 -B -u /recovery/fused_peer.py
-```
-
-When `READY` appears, **leave this terminal open** and switch to the Spark. Pressing `Ctrl+C` here stops the drafter.
-
-### 6. Open the verifier container on the DGX Spark
-
-```sh
-SPARK_IP="<SPARK_IPV4>"
-PC_IP="<PC_IPV4>"
-NIC="<SPARK_INTERFACE>"
-HOST_AI_DIR="$HOME/AI"
-VLLM_IMAGE="pilcothink/vllm_spark:qwen4-35b-a3b-eboost-verifier"
-RT="$HOST_AI_DIR/eboost-runtime"
-
-mkdir -p "$HOST_AI_DIR/flashinfer-cache"
-logs=$(mktemp -d) &&
-  echo "Log directory $logs" &&
-docker run -it --rm \
-  --pull=never \
-  --name eboost-verifier \
-  --gpus all \
-  --network host \
-  --ipc=host \
-  --ulimit memlock=-1 \
-  --ulimit stack=67108864 \
-  -e PP_VERIFIER_IP="$SPARK_IP" \
-  -e PP_DRAFTER_IP="$PC_IP" \
-  -e PP_DRAFT_PORT=29578 \
-  -e NCCL_SOCKET_IFNAME="=$NIC" \
-  -e NCCL_SOCKET_FAMILY=AF_INET \
-  -e NCCL_IB_DISABLE=1 \
-  -e QWEN4_PAPASEC_K=4 \
-  -e QWEN4_PAPASEC_BRANCHES=16 \
-  -e QWEN4_PAPASEC_LOOPS=1 \
-  -e QWEN4_PAPASEC_BONUS=1 \
-  -e QWEN4_PAPASEC_POLICY=dynamic \
-  -e QWEN4_PAPASEC_RECOVERY=full \
-  -e QWEN4_PAPASEC_CHECKPOINT=/draft/quantization.json \
-  -e PP_DEFAULT_MODE=int4-nccl \
-  -e VLLM_USE_RUST_FRONTEND=0 \
-  -e QWEN4_B12X_QSA=1 \
-  -e B12X_W4A16_A4_PREFILL_FUSED_SUM=1 \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-NVFP4-Quarter-dome:/target:ro" \
-  -v "$HOST_AI_DIR/flashinfer-cache:/root/.cache/flashinfer" \
-  -v "$HOST_AI_DIR/Model/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16:/draft:ro" \
-  -e PYTHONPATH=/opt/nextmix:/diag \
-  -v "$RT/spark:/diag:ro" \
-  -v "$logs:/diagdata" \
-  --entrypoint /bin/sh \
-  "$VLLM_IMAGE"
-```
-
-### 7. Run vLLM inside the Spark container
-
-```sh
-vllm serve /target \
-  --served-model-name Qwen4-35B-A3B-NVFP4-Quarter-dome \
-  --host 0.0.0.0 \
-  --port 8000 \
-  --tensor-parallel-size 1 \
-  --trust-remote-code \
-  --load-format safetensors \
-  --dtype bfloat16 \
-  --quantization modelopt_mixed \
-  --linear-backend b12x \
-  --moe-backend b12x \
-  --engram-config '{"cpu_offload":false,"disk_offload":false}' \
-  --gpu-memory-utilization 0.85 \
-  --kv-cache-memory-bytes 30000000000 \
-  --kv-cache-dtype nvfp4 \
-  --attention-config.indexer_kv_dtype fp8 \
-  --no-enable-prefix-caching \
-  --enable-chunked-prefill \
-  --max-model-len 1048576 \
-  --max-num-seqs 25 \
-  --max-num-batched-tokens 4096 \
-  --compilation-config '{"cudagraph_mode":"FULL_DECODE_ONLY","decode_cudagraph_capture_request_sizes":[1,2,3,4,5,6,7,8,12,16,20,24,25]}' \
-  --reasoning-parser qwen4 \
-  --tool-call-parser qwen4 \
-  --enable-auto-tool-choice \
-  --scheduler-cls ready_scheduler.ReadyScheduler \
-  --worker-cls opt_worker.Optimized \
-  --speculative-config '{"method":"dflash","model":"/draft","num_speculative_tokens":'"$QWEN4_PAPASEC_K"',"draft_sample_method":"probabilistic","rejection_sample_method":"block","attention_backend":"FLASHINFER","kv_cache_dtype":"bfloat16","moe_backend":"auto"}'
-```
-
-### 8. Check the connection and send a request
-
-In a separate Spark terminal, [check readiness and send the temperature-zero request](#verify).
-
-The Spark command selects `opt_worker.Optimized` and disables prefix caching. After a request, check `RECOVERY_TRIAL` on the PC for `mode=fused`, `recovery=F64` and `planning=64`. The measured runs used a prepopulated FlashInfer cache and XQA, with 13 graphs for each model.
+We benchmarked the default entrypoints of both RC2 images. The main guide exposes the equivalent vLLM arguments explicitly. FlashInfer kernels and graph preparation can take time on the first launch. RC2 omits the earlier per-cycle timing probes.
 
 <a id="tuning"></a>
 
@@ -357,4 +214,4 @@ speedbench run --url "http://$SPARK_IP:8000/v1" \
 
 We also set NumPy input seed 42 before llama-benchy sampling. SpeedBench v1.0.1 applies `--seed` to inputs, so we added `seed=42` to generation JSON separately. These plain CLIs alone do not guarantee identical hashes. The private 128-prompt HTTP set is excluded.
 
-Keep 4/16/1 for the reference run. For follow-up experiments, vary the branch count first at fixed K and then change only the loop count. Record verification counts and cycle times on hits and misses. Other combinations with these extra modules are unqualified.
+We ran each tool three times. To explore other settings, change branch count and loop count one at a time and compare the same inputs at the same temperature.

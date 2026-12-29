@@ -1,6 +1,59 @@
-# 04 · Faster decoding, longer waits
+# 04 · RC2 benchmarks and earlier experiments
 
 **English** · [한국어](README.ko.md) · [Home](../README.md) · [Overview](../01-Overview/README.md) · [Design](../02-Architecture/README.md) · [Training](../03-Training/README.md) · **Results** · [Serving](../05-Serving/README.md)
+
+<a id="rc2"></a>
+
+## RC2 public images · 29 December 2026
+
+We connected one DGX Spark to one RTX 3090 Ti over 2.5GbE. RC2 includes CPU handoff and F64 recovery, with per-cycle timing probes removed. We used K4, 16 branches, one loop, dynamic allocation, bonus enabled, a planning budget of 64, temperature 0, concurrency 1, seed 42 and prefix caching off.
+
+We reran only RC2. Stock and earlier eBoost results came from six llama-benchy runs and one SpeedBench run per configuration. The sessions and repetition counts differ, so this comparison cannot isolate the effect of removing timing probes.
+
+### Three complete runs
+
+| Run | llama-benchy prefill | llama-benchy decode | SpeedBench estimated decode | SpeedBench throughput | First token (ms) | Completion (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 3,099.41 | 108.49 | 123.51 | 87.36 | 641.69 | 2,586.51 |
+| 2 | 3,407.51 | 103.85 | 117.91 | 84.77 | 626.64 | 2,663.40 |
+| 3 | 3,742.68 | 104.33 | 117.78 | 86.36 | 636.03 | 2,699.06 |
+
+Throughput is in tok/s. Latencies come from SpeedBench. Mean completion time rose from 2,302.69 ms on stock to 2,649.66 ms on RC2.
+
+### llama-benchy by depth
+
+Three CLI runs with three timed samples per depth per run. We excluded one warmup per depth in each run and pooled the mean t/s column and population standard deviations. All 36 request bodies, including warmups, matched the earlier run.
+
+| Test (tok/s) | RC2 n | RC2 mean ± SD | Stock record | Earlier build | vs. stock |
+|---|---:|---:|---:|---:|---:|
+| pp2048 @ d0 | 9 | 2,809.98 ± 736.00 | 5,774.21 | 3,130.97 | -51.34% |
+| tg256 @ d0 | 9 | 106.87 ± 4.83 | 103.41 | 105.88 | +3.35% |
+| pp2048 @ d1024 | 9 | 3,503.49 ± 808.80 | 6,095.74 | 3,705.25 | -42.53% |
+| tg256 @ d1024 | 9 | 107.46 ± 6.31 | 105.31 | 112.07 | +2.04% |
+| pp2048 @ d2048 | 9 | 3,936.12 ± 795.88 | 6,344.61 | 4,142.05 | -37.96% |
+| tg256 @ d2048 | 9 | 102.34 ± 5.58 | 100.50 | 102.87 | +1.83% |
+| pp2048 | 27 | 3,416.53 ± 908.24 | 6,071.52 | 3,659.42 | -43.73% |
+| tg256 | 27 | 105.56 ± 6.06 | 103.07 | 106.94 | +2.41% |
+
+### SpeedBench 1.0.1 Standard
+
+Each run covered eight workloads with three requests each, 2,048 input tokens and up to 256 output tokens. We excluded warmup and calibration and kept early completions. All 72 measured request hashes matched the earlier sets. SD is the sample standard deviation. Both tools recorded zero prefix cache hits. These are repetitions of the same prompts.
+
+| Metric | RC2 n | RC2 mean ± SD | Stock record | Earlier build | vs. stock |
+|---|---:|---:|---:|---:|---:|
+| Estimated decode tok/s | 72 | 119.73 ± 24.09 | 122.15 | 128.16 | -1.98% |
+| Estimated prefill tok/s | 72 | 3,942.43 ± 977.97 | 7,753.27 | 3,307.87 | -49.15% |
+| Time to first token (ms) | 72 | 634.79 ± 167.28 | 349.22 | 736.57 | +81.77% |
+| Completion (ms) | 72 | 2,649.66 ± 764.40 | 2,302.69 | 2,624.52 | +15.07% |
+| Output tokens | 72 | 228.61 ± 54.55 | 227.08 | 229.25 | +0.67% |
+
+Total output tokens divided by total measured time yielded 98.52 tok/s on stock, 87.27 on the earlier build and **86.15 on RC2**. We did not repeat the separate HTTP or T=1 tests on RC2.
+
+<a id="earlier"></a>
+
+## Earlier build with per-cycle timing probes
+
+The following results predate RC2. We mounted extra modules on both hosts during those experiments. RC2 packages the optimizations in the images. The per-cycle measurements below belong to the earlier build.
 
 **Decoding sped up at T=0. At T=1, eBoost failed to outperform stock DFlash2.** Even at T=0, slower prefill and a longer wait for the first token outweighed the decode gains in the measured end-to-end requests.
 
