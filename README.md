@@ -172,6 +172,7 @@ The following optimized run recipes are currently available in this repository.
 ### vLLM 0.35
 * Qwen4-35B-A3B-NVFP4(Pilcothink/Qwen4-35B-A3B-NVFP4-spark)-[Dual or Solo]
 * Qwen4-35B-A3B-NVFP4-Quarter-dome(Pilcothink/Qwen4-35B-A3B-DFlash2-NVFP4-Quarter-dome)-[Dual or Solo]
+* [Qwen4-35B-A3B-NVFP4-Quarter-dome eBoost](0.35/Qwen4-35B-A3B-NVFP4-Quarter-dome-eboost/README.md) (1 DGX Spark + 1 Linux GPU PC) · [Target](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-NVFP4-Quarter-dome) · [PaPaSpec INT4](https://huggingface.co/Pilcothink/Qwen4-35B-A3B-PaPaSpec-INT4-W4A16) · [Spark image](https://hub.docker.com/r/pilcothink/vllm_spark/tags?name=qwen4-35b-a3b-eboost-verifier) · [PC image](https://hub.docker.com/r/pilcothink/vllm_pc/tags?name=qwen4-35b-a3b-eboost-drafter) · [Paper](https://arxiv.org/abs/2611.37439)
 
 Each recipe may include model-specific Dockerfiles, patches, backend configurations, and serving parameters optimized for DGX Spark.
 
